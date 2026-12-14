@@ -7,6 +7,7 @@ import { useCommonCodes, useEmployees } from '../hooks/useMasters';
 import { FormModal } from '../components/FormModal';
 import { FilterField } from '../components/FilterField';
 import { FileUpload } from '../components/FileUpload';
+import { AssetPhotoGrid, AssetPhotoThumb, isPhoto } from '../components/AssetPhotos';
 import { StagedFileUpload } from '../components/StagedFileUpload';
 import { AssetMaintenanceForm } from '../components/AssetMaintenanceForm';
 import { EntityDocuments } from '../components/EntityDocuments';
@@ -289,6 +290,7 @@ export function AssetManagementPage() {
           <thead>
             <tr className="border-y border-border">
               <th className={thCls}>자산번호</th>
+              <th className={thCls}>사진</th>
               <th className={`${thCls} whitespace-nowrap`}>유형</th>
               <th className={thCls}>분류</th>
               <th className={thCls}>자산명</th>
@@ -309,6 +311,17 @@ export function AssetManagementPage() {
               return (
                 <tr key={a.id} className={trCls}>
                   <td className={`${tdCls} tabular whitespace-nowrap`}>{a.assetNo}</td>
+                  {/* 대표 사진 — 첫 장을 작게 띄우고, 누르면 원본을 크게 연다(요청 2026-11-13). */}
+                  <td className={tdCls}>
+                    {(() => {
+                      const shots = (a.attachments ?? []).filter(isPhoto);
+                      return shots.length ? (
+                        <AssetPhotoThumb photo={shots[0]} photos={shots} alt={a.name} />
+                      ) : (
+                        <span className="text-text-faint">-</span>
+                      );
+                    })()}
+                  </td>
                   <td className={`${tdCls} whitespace-nowrap`}>
                     <span className="inline-flex items-center gap-1">
                       {a.assetType === 'VEHICLE' ? <Car size={13} /> : <Wrench size={13} />}
@@ -355,7 +368,7 @@ export function AssetManagementPage() {
             })}
             {assets.length === 0 && (
               <tr>
-                <td colSpan={13} className="py-10 text-center text-[13px] text-text-faint">
+                <td colSpan={14} className="py-10 text-center text-[13px] text-text-faint">
                   등록된 자산이 없습니다.
                 </td>
               </tr>
@@ -916,6 +929,12 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
     api.get<Asset>(`/api/assets/${assetId}`).then(setAsset);
   }, [assetId]);
 
+  // 사진을 올리거나 지우면 상세와 목록을 함께 다시 읽는다 — 목록의 대표 사진도 같이 바뀌어야 한다.
+  const afterPhotoChange = useCallback(() => {
+    load();
+    onChanged();
+  }, [load, onChanged]);
+
   useEffect(() => {
     load();
   }, [load]);
@@ -1338,20 +1357,35 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                   <FileArchive size={14} /> 묶어 받기
                 </button>
               </div>
-              {(asset.attachments ?? []).length > 0 && (
+              {/* 사진을 먼저 보여 준다 — 등록할 때 쓰는 것이 사진이고, 차량등록증 같은 서류는 그 아래에서 본다. */}
+              <h3 className={`${sectionTitleCls} mb-2 text-[15px]`}>사진</h3>
+              <AssetPhotoGrid photos={(asset.attachments ?? []).filter(isPhoto)} onChanged={afterPhotoChange} />
+              <FileUpload
+                label="사진 올리기 — 여러 장을 한 번에 고르실 수 있습니다"
+                fileType="사진"
+                multiple
+                parentType="asset"
+                parentId={asset.id}
+                onUploaded={afterPhotoChange}
+              />
+
+              <h3 className={`${sectionTitleCls} mb-2 mt-4 text-[15px]`}>서류</h3>
+              {(asset.attachments ?? []).filter((a) => !isPhoto(a)).length > 0 && (
                 <ul className="mb-3 space-y-1">
-                  {(asset.attachments ?? []).map((a) => (
-                    <li key={a.id} className="text-[13px]">
-                      <span className="text-text-sub">{a.fileType ?? '문서'} </span>
-                      {a.webViewLink ? (
-                        <a href={a.webViewLink} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-                          {a.fileName ?? '파일'}
-                        </a>
-                      ) : (
-                        <span>{a.fileName ?? '파일'}</span>
-                      )}
-                    </li>
-                  ))}
+                  {(asset.attachments ?? [])
+                    .filter((a) => !isPhoto(a))
+                    .map((a) => (
+                      <li key={a.id} className="text-[13px]">
+                        <span className="text-text-sub">{a.fileType ?? '문서'} </span>
+                        {a.webViewLink ? (
+                          <a href={a.webViewLink} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                            {a.fileName ?? '파일'}
+                          </a>
+                        ) : (
+                          <span>{a.fileName ?? '파일'}</span>
+                        )}
+                      </li>
+                    ))}
                 </ul>
               )}
               {/* 고른 종류가 문서관리에서 들어갈 자리를 정한다 — 종류를 못 고르면 전부 미분류로 갔다(리뷰회의 5-9). */}

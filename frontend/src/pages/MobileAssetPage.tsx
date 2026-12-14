@@ -4,6 +4,7 @@ import { ChevronLeft, Search, Wrench, Car, FileDown, MapPin } from 'lucide-react
 import { api, API_BASE_URL } from '../api/client';
 import { auth } from '../lib/firebase';
 import type { Asset, AssetMaintenance, Attachment } from '../types';
+import { AssetPhotoThumb, isPhoto } from '../components/AssetPhotos';
 import { formatNumber } from '../lib/number';
 
 // 현장에서 휴대폰으로 장비를 찾아보는 화면 (회의 2026-10-14 5-6 · 5-7).
@@ -112,7 +113,9 @@ function AssetDetail({ asset, onBack }: { asset: Asset; onBack: () => void }) {
 
   const a = full ?? asset;
   const maints: AssetMaintenance[] = useMemo(() => a.maintenances ?? [], [a]);
-  const docs: Attachment[] = useMemo(() => a.attachments ?? [], [a]);
+  // 사진과 서류를 나눈다 — 기사님이 먼저 보는 것은 장비 사진이다.
+  const shots: Attachment[] = useMemo(() => (a.attachments ?? []).filter(isPhoto), [a]);
+  const docs: Attachment[] = useMemo(() => (a.attachments ?? []).filter((x) => !isPhoto(x)), [a]);
 
   // 서류는 드라이브에 있다. 사무실 화면과 같은 주소로 받는다.
   const download = async (att: Attachment) => {
@@ -164,6 +167,17 @@ function AssetDetail({ asset, onBack }: { asset: Asset; onBack: () => void }) {
             ))}
         </dl>
       </div>
+
+      {shots.length > 0 && (
+        <>
+          <h2 className="mb-2 text-[14px] font-extrabold text-text-strong">사진 {shots.length}장</h2>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {shots.map((shot) => (
+              <AssetPhotoThumb key={shot.id} photo={shot} photos={shots} className="h-[76px] w-[100px]" />
+            ))}
+          </div>
+        </>
+      )}
 
       <h2 className="mb-2 text-[14px] font-extrabold text-text-strong">서류 {docs.length}건</h2>
       <div className="mb-4 flex flex-col gap-2">

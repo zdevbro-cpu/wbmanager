@@ -9,32 +9,41 @@ interface FileUploadProps {
   fileTypeOptions?: string[];
   parentType: 'inbound' | 'waste_inbound' | 'outbound_sale' | 'waste_outbound' | 'vehicle_maintenance' | 'vehicle' | 'asset';
   parentId: string;
+  /** 사진처럼 여러 장을 한 번에 올려야 하는 자리 — 고른 파일을 차례로 올린다. */
+  multiple?: boolean;
   onUploaded?: () => void;
 }
 
 // 계량증명서 등 증빙 파일을 Google Drive에 업로드하고 트랜잭션에 연결한다.
-export function FileUpload({ label, fileType, fileTypeOptions, parentType, parentId, onUploaded }: FileUploadProps) {
+export function FileUpload({ label, fileType, fileTypeOptions, parentType, parentId, multiple, onUploaded }: FileUploadProps) {
   const [status, setStatus] = useState<'idle' | 'uploading' | 'done' | 'error'>('idle');
   const [picked, setPicked] = useState(fileTypeOptions?.[0] ?? fileType);
+  const [progress, setProgress] = useState('');
 
   const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('fileType', fileTypeOptions ? picked : fileType);
-    formData.append('parentType', parentType);
-    formData.append('parentId', parentId);
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
 
     setStatus('uploading');
-    try {
-      await api.post('/api/attachments', formData);
-      setStatus('done');
-      onUploaded?.();
-    } catch {
-      setStatus('error');
+    let failed = 0;
+    // 한 번에 한 장씩 올린다 — 서버가 파일 하나씩 받고, 한 장이 실패해도 나머지는 올라간다.
+    for (const [i, file] of files.entries()) {
+      if (files.length > 1) setProgress(`${i + 1}/${files.length}`);
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('fileType', fileTypeOptions ? picked : fileType);
+      formData.append('parentType', parentType);
+      formData.append('parentId', parentId);
+      try {
+        await api.post('/api/attachments', formData);
+      } catch {
+        failed += 1;
+      }
     }
+    setProgress('');
+    e.target.value = '';
+    setStatus(failed === files.length ? 'error' : 'done');
+    if (failed < files.length) onUploaded?.();
   };
 
   return (
@@ -64,9 +73,9 @@ export function FileUpload({ label, fileType, fileTypeOptions, parentType, paren
       >
         <UploadCloud size={15} />
         파일 선택
-        <input type="file" onChange={handleChange} disabled={!parentId} className="hidden" />
+        <input type="file" multiple={multiple} onChange={handleChange} disabled={!parentId} className="hidden" />
       </label>
-      {status === 'uploading' && <p className="mt-1.5 text-[12.5px] text-text-sub">업로드 중...</p>}
+      {status === 'uploading' && <p className="mt-1.5 text-[12.5px] text-text-sub">업로드 중{progress ? ` ${progress}` : ''}...</p>}
       {status === 'done' && (
         <p className="mt-1.5 flex items-center gap-1 text-[12.5px] text-success">
           <CheckCircle2 size={14} /> 업로드 완료
