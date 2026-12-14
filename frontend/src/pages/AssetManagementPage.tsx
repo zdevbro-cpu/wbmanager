@@ -10,6 +10,7 @@ import { FileUpload } from '../components/FileUpload';
 import { AssetPhotoGrid, AssetPhotoThumb, isPhoto } from '../components/AssetPhotos';
 import { StagedFileUpload } from '../components/StagedFileUpload';
 import { AssetMaintenanceForm } from '../components/AssetMaintenanceForm';
+import { MaintenanceProofCell } from '../components/MaintenanceProof';
 import { EntityDocuments } from '../components/EntityDocuments';
 import { ZipDownloadModal } from '../components/ZipDownloadModal';
 import { AssetBulkUploadModal } from '../components/AssetBulkUploadModal';
@@ -1213,6 +1214,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                       <th className={thCls}>조치</th>
                       <th className={thNumCls}>계기판</th>
                       <th className={thNumCls}>비용</th>
+                      <th className={thCls}>증빙</th>
                       <th className={thCls}>다음 예정</th>
                       <th className={thCls}>상태</th>
                       <th className={thCls}>관리</th>
@@ -1227,6 +1229,9 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                         <td className={tdCls}>{show(m.action ?? m.symptom)}</td>
                         <td className={tdNumCls}>{formatNumber(m.mileageAt)}</td>
                         <td className={tdNumCls}>{formatNumber(m.cost)}</td>
+                        <td className={tdCls}>
+                          <MaintenanceProofCell maintenance={m} onChanged={load} />
+                        </td>
                         <td className={`${tdCls} tabular`}>{date(m.nextDueDate)}</td>
                         <td className={tdCls}>
                           <Badge tone={m.status === '완료' ? 'green' : 'amber'}>{m.status}</Badge>

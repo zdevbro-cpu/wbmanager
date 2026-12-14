@@ -5,6 +5,7 @@ import { useCommonCodes } from '../hooks/useMasters';
 import { FormModal } from '../components/FormModal';
 import { FilterField, DateRangeField } from '../components/FilterField';
 import { AssetMaintenanceForm } from '../components/AssetMaintenanceForm';
+import { MaintenanceProofCell } from '../components/MaintenanceProof';
 import { formatNumber } from '../lib/number';
 import { Badge } from '../components/ui/Badge';
 import {
@@ -361,6 +362,7 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
                               <th className={thCls}>증상/조치</th>
                               <th className={thNumCls}>계기판/가동</th>
                               <th className={thNumCls}>비용</th>
+                              <th className={thCls}>증빙</th>
                               <th className={thCls}>다음 예정</th>
                               <th className={thCls}>상태</th>
                             </tr>
@@ -386,6 +388,9 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
                                       : '-'}
                                 </td>
                                 <td className={tdNumCls}>{formatNumber(m.cost)}</td>
+                                <td className={tdCls}>
+                                  <MaintenanceProofCell maintenance={m} onChanged={load} />
+                                </td>
                                 <td className={`${tdCls} tabular`}>{date(m.nextDueDate)}</td>
                                 <td className={tdCls}>
                                   <Badge tone={m.status === '완료' ? 'green' : 'amber'}>{m.status}</Badge>
@@ -446,6 +451,7 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
               <th className={thCls}>증상/조치</th>
               <th className={thNumCls}>계기판</th>
               <th className={thNumCls}>비용</th>
+              <th className={thCls}>증빙</th>
               <th className={thCls}>다음 예정</th>
               <th className={thCls}>상태</th>
             </tr>
@@ -463,6 +469,9 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
                 <td className={tdCls}>{show(m.action ?? m.symptom)}</td>
                 <td className={tdNumCls}>{formatNumber(m.mileageAt)}</td>
                 <td className={tdNumCls}>{formatNumber(m.cost)}</td>
+                <td className={tdCls}>
+                  <MaintenanceProofCell maintenance={m} onChanged={load} />
+                </td>
                 <td className={`${tdCls} tabular`}>{date(m.nextDueDate)}</td>
                 <td className={tdCls}>
                   <Badge tone={m.status === '완료' ? 'green' : 'amber'}>{m.status}</Badge>
@@ -471,7 +480,7 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
             ))}
             {shown.length === 0 && (
               <tr>
-                <td colSpan={12} className="py-10 text-center text-[13px] text-text-faint">
+                <td colSpan={13} className="py-10 text-center text-[13px] text-text-faint">
                   정비 이력이 없습니다.
                 </td>
               </tr>
@@ -484,7 +493,7 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
                   합계
                 </td>
                 <td className={`${tdNumCls} font-bold text-text-strong`}>{formatNumber(totalCost)}</td>
-                <td className={tdCls} colSpan={2} />
+                <td className={tdCls} colSpan={3} />
               </tr>
             </tfoot>
           )}

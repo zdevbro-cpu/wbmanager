@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Paperclip } from 'lucide-react';
 import { api } from '../api/client';
 import { FileUpload } from './FileUpload';
+import { PROOF_TYPES } from './MaintenanceProof';
 import { useCommonCodes, useVendors } from '../hooks/useMasters';
 import { NumberInput } from './ui/NumberInput';
 import { primaryBtnCls, outlineBtnCls, inputCls } from './ui/classes';
@@ -10,10 +11,7 @@ import { DateField } from './ui/DateField';
 const DEFAULT_TYPES = ['정기점검', '수리', '소모품교체', '사고수리', '법정검사', '교정'];
 const STATUSES = ['요청', '진행중', '완료'];
 
-// 돈이 나간 정비는 명세서·영수증이 있어야 나중에 정산을 맞출 수 있다.
-// 막지는 않는다 — 현장에서 증빙을 나중에 받는 일이 있고, 이미 쌓인 기록에는 증빙이 없다.
 const NEEDS_PROOF = ['수리', '소모품교체', '사고수리'];
-const PROOF_TYPES = ['명세서', '영수증', '견적서', '사진', '기타'];
 
 const labelCls = 'mb-1.5 block text-[13px] font-semibold text-text-mid';
 
@@ -67,8 +65,8 @@ export function AssetMaintenanceForm({
         parts: parts || undefined,
         nextDueDate: nextDueDate || undefined,
       });
-      // 돈이 나갔으면 증빙을 올릴 자리를 바로 열어 준다. 아니면 그대로 닫는다.
-      if (Number(cost) > 0 && created?.id) setSavedId(created.id);
+      // 등록 뒤에 증빙 올릴 자리를 연다. 비용이 없는 정비도 검사증·점검표를 붙일 일이 있다.
+      if (created?.id) setSavedId(created.id);
       else onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : '등록 실패');
@@ -85,8 +83,10 @@ export function AssetMaintenanceForm({
           정비를 등록했습니다 — 증빙 첨부
         </div>
         <p className="mb-3 text-[12.5px] text-text-sub">
-          비용 {Number(cost).toLocaleString()}원이 들어간 {maintType}입니다. 명세서·영수증을 올려 두면 나중에 정산을 맞출 때 찾아볼
-          수 있습니다. 지금 올리지 않아도 자산 상세에서 나중에 올릴 수 있습니다.
+          {Number(cost) > 0 && NEEDS_PROOF.includes(maintType)
+            ? `비용 ${Number(cost).toLocaleString()}원이 들어간 ${maintType}입니다. 명세서·영수증을 올려 두면 나중에 정산을 맞출 때 찾아볼 수 있습니다.`
+            : '명세서·영수증·점검표를 올려 두실 수 있습니다.'}{' '}
+          지금 올리지 않아도 정비 현황이나 자산 상세의 증빙 칸에서 나중에 올릴 수 있습니다.
         </p>
         <FileUpload
           label="증빙 올리기 — 여러 장을 한 번에 고르실 수 있습니다"
