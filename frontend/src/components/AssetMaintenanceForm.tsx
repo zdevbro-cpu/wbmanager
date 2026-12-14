@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { Paperclip } from 'lucide-react';
 import { api } from '../api/client';
+import { FileUpload } from './FileUpload';
 import { useCommonCodes, useVendors } from '../hooks/useMasters';
 import { NumberInput } from './ui/NumberInput';
 import { primaryBtnCls, outlineBtnCls, inputCls } from './ui/classes';
@@ -7,6 +9,11 @@ import { DateField } from './ui/DateField';
 
 const DEFAULT_TYPES = ['정기점검', '수리', '소모품교체', '사고수리', '법정검사', '교정'];
 const STATUSES = ['요청', '진행중', '완료'];
+
+// 돈이 나간 정비는 명세서·영수증이 있어야 나중에 정산을 맞출 수 있다.
+// 막지는 않는다 — 현장에서 증빙을 나중에 받는 일이 있고, 이미 쌓인 기록에는 증빙이 없다.
+const NEEDS_PROOF = ['수리', '소모품교체', '사고수리'];
+const PROOF_TYPES = ['명세서', '영수증', '견적서', '사진', '기타'];
 
 const labelCls = 'mb-1.5 block text-[13px] font-semibold text-text-mid';
 
@@ -38,13 +45,16 @@ export function AssetMaintenanceForm({
   const [nextDueDate, setNextDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  // 증빙은 정비 건에 붙이므로 저장해서 id가 생긴 뒤에야 올릴 수 있다.
+  const [savedId, setSavedId] = useState('');
+  const [proofCnt, setProofCnt] = useState(0);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      await api.post(`/api/assets/${assetId}/maintenances`, {
+      const created = await api.post<{ id: string }>(`/api/assets/${assetId}/maintenances`, {
         maintType,
         status,
         vendorId: vendorId || undefined,
@@ -57,13 +67,45 @@ export function AssetMaintenanceForm({
         parts: parts || undefined,
         nextDueDate: nextDueDate || undefined,
       });
-      onDone();
+      // 돈이 나갔으면 증빙을 올릴 자리를 바로 열어 준다. 아니면 그대로 닫는다.
+      if (Number(cost) > 0 && created?.id) setSavedId(created.id);
+      else onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : '등록 실패');
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (savedId) {
+    return (
+      <div className="rounded-[10px] border border-primary/40 bg-input p-3.5">
+        <div className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-text-strong">
+          <Paperclip size={15} className="text-primary" />
+          정비를 등록했습니다 — 증빙 첨부
+        </div>
+        <p className="mb-3 text-[12.5px] text-text-sub">
+          비용 {Number(cost).toLocaleString()}원이 들어간 {maintType}입니다. 명세서·영수증을 올려 두면 나중에 정산을 맞출 때 찾아볼
+          수 있습니다. 지금 올리지 않아도 자산 상세에서 나중에 올릴 수 있습니다.
+        </p>
+        <FileUpload
+          label="증빙 올리기 — 여러 장을 한 번에 고르실 수 있습니다"
+          fileType="명세서"
+          fileTypeOptions={PROOF_TYPES}
+          parentType="asset_maintenance"
+          parentId={savedId}
+          multiple
+          onUploaded={() => setProofCnt((n) => n + 1)}
+        />
+        <div className="mt-3 flex items-center justify-end gap-2">
+          {proofCnt > 0 && <span className="text-[12.5px] text-text-sub">증빙 {proofCnt}건 올림</span>}
+          <button type="button" onClick={onDone} className={primaryBtnCls}>
+            완료
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={submit} className="rounded-[10px] border border-primary/40 bg-input p-3.5">
@@ -127,7 +169,12 @@ export function AssetMaintenanceForm({
         </div>
 
         <div>
-          <label className={labelCls}>비용(원)</label>
+          <label className={labelCls}>
+            비용(원)
+            {Number(cost) > 0 && NEEDS_PROOF.includes(maintType) && (
+              <span className="ml-1 font-normal text-primary">— 등록 후 증빙을 올리실 수 있습니다</span>
+            )}
+          </label>
           <NumberInput value={cost} onChange={setCost} />
         </div>
         <div className="col-span-2">

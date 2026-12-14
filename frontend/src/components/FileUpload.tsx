@@ -7,7 +7,15 @@ interface FileUploadProps {
   fileType: string;
   /** 올리는 사람이 서류 종류를 고르게 한다. 종류가 문서관리에서 들어갈 자리를 정한다. */
   fileTypeOptions?: string[];
-  parentType: 'inbound' | 'waste_inbound' | 'outbound_sale' | 'waste_outbound' | 'vehicle_maintenance' | 'vehicle' | 'asset';
+  parentType:
+    | 'inbound'
+    | 'waste_inbound'
+    | 'outbound_sale'
+    | 'waste_outbound'
+    | 'vehicle_maintenance'
+    | 'vehicle'
+    | 'asset'
+    | 'asset_maintenance';
   parentId: string;
   /** 사진처럼 여러 장을 한 번에 올려야 하는 자리 — 고른 파일을 차례로 올린다. */
   multiple?: boolean;

@@ -922,8 +922,12 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
   // 이전위치를 직접 적을 수 있게 한다. 비우면 지금 있는 자리가 들어간다(리뷰회의 5-11).
   const [moveFrom, setMoveFrom] = useState('');
   const [moveMemo, setMoveMemo] = useState('');
+  // 장비에 붙은 어태치를 같이 옮길지 — 붙은 것이 있을 때만 보여 준다.
+  const [moveWithFitted, setMoveWithFitted] = useState(true);
   const [dueDate, setDueDate] = useState('');
   const [zipOpen, setZipOpen] = useState(false);
+  // 이 장비에 붙는다고 등록해 둔 어태치 수. 0이면 세트 이동을 물어볼 것이 없다.
+  const fittedCnt = (asset?.fittedBy ?? []).length;
 
   const load = useCallback(() => {
     api.get<Asset>(`/api/assets/${assetId}`).then(setAsset);
@@ -1268,6 +1272,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                     fromSite: moveFrom.trim() || asset.location || undefined,
                     toSite: moveTo || undefined,
                     memo: moveMemo.trim() || undefined,
+                    withFitted: fittedCnt > 0 && moveWithFitted,
                   });
                   setMoveDate('');
                   setMoveTo('');
@@ -1276,7 +1281,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                   load();
                   onChanged();
                 }}
-                className="mb-2 flex gap-2"
+                className="mb-2 flex flex-wrap items-center gap-2"
               >
                 <DateField value={moveDate} onChange={(e) => setMoveDate(e.target.value)} className={`${inputCls} w-[150px]`} />
                 <input
@@ -1300,6 +1305,16 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                 <button type="submit" className={`${primaryBtnCls} shrink-0 whitespace-nowrap px-4`}>
                   이동 등록
                 </button>
+                {fittedCnt > 0 && (
+                  <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] text-text-mid">
+                    <input
+                      type="checkbox"
+                      checked={moveWithFitted}
+                      onChange={(e) => setMoveWithFitted(e.target.checked)}
+                    />
+                    붙어 있는 어태치 {fittedCnt}개도 함께 보냄
+                  </label>
+                )}
               </form>
 
               <div className={tableWrapCls}>

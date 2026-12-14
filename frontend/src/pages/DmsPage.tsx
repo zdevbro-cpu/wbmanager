@@ -19,6 +19,7 @@ import {
   PackageCheck,
   Lock,
   FileSearch,
+  Star,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, API_BASE_URL } from '../api/client';
@@ -84,6 +85,8 @@ interface Doc {
   versions: DocVersion[];
   attachments?: DocAttachment[];
   projects: { id: string; name: string | null }[];
+  /** 내가 별을 붙여 둔 문서인지 — 사람마다 다르다 */
+  favorite?: boolean;
 }
 
 interface DocSource {
@@ -226,6 +229,9 @@ export function DmsPage() {
   // 문서를 찾는 길을 여러 갈래로 둔다 — 등록 시기, 실물 보관 상태, 파일 종류, 첨부 유무, 보존 기한.
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  // 자주 쓰는 조건만 늘 보이게 두고, 나머지는 접어 둔다. 여덟 칸이 한 줄에 다 나오면 어느 것을 쓸지 알기 어렵다.
+  const [detail, setDetail] = useState(false);
+  const [onlyFav, setOnlyFav] = useState(false);
   const [physical, setPhysical] = useState('');
   const [fileKind, setFileKind] = useState('');
   const [hasAttachment, setHasAttachment] = useState('');
@@ -242,6 +248,18 @@ export function DmsPage() {
 
   // 계근표가 쌓이면 전부 한 번에 볼 수 없다. 한 묶음씩 읽고 필요하면 더 읽는다.
   const PAGE = 200;
+  // 별을 눌렀을 때 — 목록을 다시 읽지 않고 그 줄만 바꾼다. 긴 목록에서 자리가 튀지 않게.
+  const toggleFavorite = async (d: Doc) => {
+    const next = !d.favorite;
+    setDocs((prev) => prev.map((x) => (x.id === d.id ? { ...x, favorite: next } : x)));
+    try {
+      await api.put(`/api/dms/documents/${d.id}/favorite`, { favorite: next });
+    } catch {
+      setDocs((prev) => prev.map((x) => (x.id === d.id ? { ...x, favorite: !next } : x)));
+      setError('즐겨찾기를 바꾸지 못했습니다.');
+    }
+  };
+
   const loadDocs = useCallback((offset = 0) => {
     const params = new URLSearchParams();
     params.set('limit', String(PAGE));
@@ -255,11 +273,12 @@ export function DmsPage() {
     if (fileKind) params.set('fileKind', fileKind);
     if (hasAttachment) params.set('hasAttachment', hasAttachment);
     if (retention) params.set('retention', retention);
+    if (onlyFav) params.set('onlyFavorite', 'true');
     api.get<Doc[]>(`/api/dms/documents?${params.toString()}`).then((rows) => {
       setDocs((prev) => (offset ? [...prev, ...rows] : rows));
       setMore(rows.length === PAGE);
     });
-  }, [selected, projectId, q, from, to, physical, fileKind, hasAttachment, retention]);
+  }, [selected, projectId, q, from, to, physical, fileKind, hasAttachment, retention, onlyFav]);
 
   useEffect(() => {
     loadTree();
@@ -512,8 +531,10 @@ export function DmsPage() {
           <DateField value={to} onChange={(e) => setTo(e.target.value)} className={`${inputCls} w-full min-w-0 px-2`} />
         </div>
 
-        <select value={physical} onChange={(e) => setPhysical(e.target.value)} className={`${inputCls} w-full min-w-0`}>
-          <option value="">실물 전체</option>
+        {detail && (
+          <>
+            <select value={physical} onChange={(e) => setPhysical(e.target.value)} className={`${inputCls} w-full min-w-0`}>
+              <option value="">실물 전체</option>
           {PHYSICAL_STATUS.map((v) => (
             <option key={v} value={v}>
               {v}
@@ -529,21 +550,42 @@ export function DmsPage() {
           <option value="doc">워드 · 한글</option>
         </select>
 
-        <select
-          value={hasAttachment}
-          onChange={(e) => setHasAttachment(e.target.value)}
-          className={`${inputCls} w-full min-w-0`}
-        >
-          <option value="">첨부 전체</option>
-          <option value="true">첨부 있음</option>
-          <option value="false">첨부 없음</option>
-        </select>
+            <select
+              value={hasAttachment}
+              onChange={(e) => setHasAttachment(e.target.value)}
+              className={`${inputCls} w-full min-w-0`}
+            >
+              <option value="">첨부 전체</option>
+              <option value="true">첨부 있음</option>
+              <option value="false">첨부 없음</option>
+            </select>
 
-        <select value={retention} onChange={(e) => setRetention(e.target.value)} className={`${inputCls} w-full min-w-0`}>
-          <option value="">보존 전체</option>
-          <option value="soon">90일 내 만료</option>
-          <option value="expired">만료 지남</option>
-        </select>
+            <select value={retention} onChange={(e) => setRetention(e.target.value)} className={`${inputCls} w-full min-w-0`}>
+              <option value="">보존 전체</option>
+              <option value="soon">90일 내 만료</option>
+              <option value="expired">만료 지남</option>
+            </select>
+          </>
+        )}
+
+        {/* 자주 보는 문서만 추려 본다. */}
+        <button
+          type="button"
+          onClick={() => setOnlyFav((v) => !v)}
+          className={`${outlineBtnCls} h-[38px] w-full min-w-0 justify-center whitespace-nowrap px-2 ${
+            onlyFav ? 'border-primary text-primary' : ''
+          }`}
+        >
+          <Star size={15} className={onlyFav ? 'fill-current' : ''} /> 즐겨찾기만
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDetail((v) => !v)}
+          className={`${outlineBtnCls} h-[38px] w-full min-w-0 justify-center whitespace-nowrap px-2`}
+        >
+          {detail ? '상세 조건 접기' : '상세 조건'}
+        </button>
 
         <button
           type="button"
@@ -557,6 +599,7 @@ export function DmsPage() {
             setFileKind('');
             setHasAttachment('');
             setRetention('');
+            setOnlyFav(false);
           }}
           className={`${outlineBtnCls} h-[38px] w-full min-w-0 justify-center whitespace-nowrap px-2`}
         >
@@ -668,9 +711,9 @@ export function DmsPage() {
               <table className="w-full border-collapse">
                 <thead>
                   <tr className="border-y border-border">
-                    {['문서번호', '제목', '분류', '프로젝트', '실물', '버전', '크기', '등록일', '관리'].map((h) => (
+                    {['', '문서번호', '제목', '분류', '프로젝트', '실물', '버전', '크기', '등록일', '관리'].map((h) => (
                       <th
-                        key={h}
+                        key={h || 'fav'}
                         className={`px-3 py-1.5 text-[12.5px] font-semibold text-text-sub ${
                           h === '버전' || h === '크기' ? 'text-right' : 'text-left'
                         }`}
@@ -683,6 +726,21 @@ export function DmsPage() {
                 <tbody>
                   {docs.map((d) => (
                     <tr key={d.id} className="border-b border-border last:border-0 hover:bg-hover">
+                      <td className="px-3 py-1.5">
+                        {/* 발행 보고서는 그때그때 만드는 것이라 별을 붙이지 않는다. */}
+                        {isReport(d) ? null : (
+                          <button
+                            type="button"
+                            title={d.favorite ? '즐겨찾기 빼기' : '즐겨찾기'}
+                            onClick={() => toggleFavorite(d)}
+                            className={`rounded-[6px] p-1 ${
+                              d.favorite ? 'text-amber-500' : 'text-text-faint hover:text-text-strong'
+                            }`}
+                          >
+                            <Star size={15} className={d.favorite ? 'fill-current' : ''} />
+                          </button>
+                        )}
+                      </td>
                       <td className="tabular px-3 py-1.5 text-[12.5px] whitespace-nowrap text-text-sub">
                         {d.docNo ?? '-'}
                       </td>

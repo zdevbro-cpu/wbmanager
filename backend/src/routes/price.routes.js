@@ -36,8 +36,10 @@ async function collectConfirmable({ from, to, projectId }) {
   const rows = await prisma.outboundSale.findMany({
     where: {
       deletedAt: null,
-      isPaid: true, // 입금이 끝난 건만 확정으로 본다
-      NOT: { unitPrice: null },
+      // 입금이 끝난 건만 확정으로 본다. 입금 여부는 입금일(paidDate)이 적혔는지로 가린다 —
+      // isPaid 칸은 어디에서도 기록하지 않아 그 값으로 거르면 늘 0건이 된다.
+      paidDate: { not: null },
+      unitPrice: { not: null },
       ...(projectId ? { projectId } : {}),
       ...(Object.keys(range).length ? { outboundDate: range } : {}),
     },

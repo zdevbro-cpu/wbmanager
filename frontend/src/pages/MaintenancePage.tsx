@@ -34,6 +34,7 @@ type Group = {
   lastAt: string; // 마지막 정비일 (완료일 없으면 요청일)
   cost: number; // 누적 비용
   openCnt: number; // 아직 끝나지 않은 건수
+  openWhat: string; // 그 미완료가 무엇인지 — 묶음 줄에서 바로 읽히게 한다
   nextDue: string; // 앞으로 가장 가까운 예정일
 };
 
@@ -113,7 +114,7 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
       const key = m.assetId;
       let g = map.get(key);
       if (!g) {
-        g = { key, asset: m.asset, rows: [], lastAt: '', cost: 0, openCnt: 0, nextDue: '' };
+        g = { key, asset: m.asset, rows: [], lastAt: '', cost: 0, openCnt: 0, openWhat: '', nextDue: '' };
         map.set(key, g);
       }
       g.rows.push(m);
@@ -125,7 +126,21 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
       if (d && d >= today && (!g.nextDue || d < g.nextDue)) g.nextDue = d;
     }
     const list = [...map.values()];
-    for (const g of list) g.rows.sort((a, b) => when(b).localeCompare(when(a)));
+    for (const g of list) {
+      g.rows.sort((a, b) => {
+        const oa = a.status === '완료' ? 1 : 0;
+        const ob = b.status === '완료' ? 1 : 0;
+        if (oa !== ob) return oa - ob; // 끝나지 않은 것이 먼저
+        return when(b).localeCompare(when(a));
+      });
+      const what = new Map<string, number>();
+      for (const m of g.rows) {
+        if (m.status === '완료') continue;
+        const k = m.symptom?.trim() || m.maintType;
+        what.set(k, (what.get(k) ?? 0) + 1);
+      }
+      g.openWhat = [...what].map(([k, n]) => `${k} ${n}건`).join(' · ');
+    }
     const by: Record<SortKey, (a: Group, b: Group) => number> = {
       last: (a, b) => b.lastAt.localeCompare(a.lastAt),
       count: (a, b) => b.rows.length - a.rows.length,
@@ -314,7 +329,25 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
                     <td className={tdNumCls}>{g.rows.length}</td>
                     <td className={`${tdCls} tabular`}>{g.lastAt || '-'}</td>
                     <td className={tdNumCls}>{formatNumber(g.cost)}</td>
-                    <td className={tdCls}>{g.openCnt > 0 ? <Badge tone="amber">{g.openCnt}건</Badge> : '-'}</td>
+                    <td className={tdCls}>
+                      {g.openCnt > 0 ? (
+                        <button
+                          type="button"
+                          title="눌러서 끝나지 않은 정비만 보기"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOnly('open');
+                            if (!expanded.includes(g.key)) setExpanded([...expanded, g.key]);
+                          }}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap hover:underline"
+                        >
+                          <Badge tone="amber">{g.openCnt}건</Badge>
+                          <span className="text-[12.5px] text-text-sub">{g.openWhat}</span>
+                        </button>
+                      ) : (
+                        '-'
+                      )}
+                    </td>
                     <td className={`${tdCls} tabular`}>{g.nextDue || '-'}</td>
                   </tr>,
                   isOpen && (
@@ -335,9 +368,16 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
                           <tbody>
                             {list.map((m) => (
                               <tr key={m.id} className={trCls}>
-                                <td className={`${tdCls} tabular whitespace-nowrap`}>{date(when(m) || null)}</td>
+                                <td className={`${tdCls} tabular whitespace-nowrap`}>
+                                  {when(m) ? date(when(m)) : <span className="text-amber-700">예정</span>}
+                                </td>
                                 <td className={`${tdCls} whitespace-nowrap`}>{m.maintType}</td>
-                                <td className={tdCls}>{show(m.action ?? m.symptom)}</td>
+                                <td className={tdCls}>
+                                  {show(m.action ?? m.symptom)}
+                                  {m.status !== '완료' && m.parts && (
+                                    <span className="block text-[12px] text-text-faint">{m.parts}</span>
+                                  )}
+                                </td>
                                 <td className={tdNumCls}>
                                   {m.mileageAt != null
                                     ? `${formatNumber(m.mileageAt)} km`

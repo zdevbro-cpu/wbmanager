@@ -280,7 +280,8 @@ function fileKindFilter(kind) {
 // 목록 — 분류·프로젝트·검색어에 더해 등록일·실물 상태·파일 종류·첨부 유무로도 좁힌다.
 // 문서를 찾는 길이 하나뿐이면 결국 트리를 처음부터 훑게 된다.
 router.get('/documents', async (req, res) => {
-  const { typeId, projectId, q, includeSubtree, includeReports } = req.query;
+  const { typeId, projectId, q, includeSubtree, includeReports, onlyFavorite } = req.query;
+  const userId = req.appUser?.id ?? null;
   // 계근표가 쌓이면 전체를 한 번에 내려줄 수 없다. 화면이 필요한 만큼만 끊어 간다.
   const limit = Math.min(Number(req.query.limit) || 200, 500);
   const offset = Number(req.query.offset) || 0;
@@ -339,10 +340,19 @@ router.get('/documents', async (req, res) => {
       ...(hasAttachment === 'true' ? { attachments: { some: {} } } : {}),
       ...(hasAttachment === 'false' ? { attachments: { none: {} } } : {}),
       ...retentionFilter,
+      // 즐겨찾기만 보기 — 사람마다 다르므로 로그인한 사람 것만 본다.
+      ...(onlyFavorite === 'true' && userId ? { favorites: { some: { userId } } } : {}),
       // 계근표는 세무 증빙이자 감사 자료다. 건수가 많다는 이유로 목록에서 빼 두었더니
       // 정작 가장 자주 찾는 문서를 문서 화면에서 볼 수 없었다. 다시 넣고, 대신 아래에서 나눠 읽는다.
     },
-    include: { type: true, versions: { orderBy: { versionNo: 'desc' } }, links: true, attachments: true },
+    include: {
+      type: true,
+      versions: { orderBy: { versionNo: 'desc' } },
+      links: true,
+      attachments: true,
+      // 내가 별을 눌러 둔 문서인지만 알면 된다.
+      ...(userId ? { favorites: { where: { userId }, select: { id: true } } } : {}),
+    },
     orderBy: { createdAt: 'desc' },
     skip: offset,
     take: limit,
@@ -355,9 +365,10 @@ router.get('/documents', async (req, res) => {
     : [];
   const nameOf = Object.fromEntries(projects.map((p) => [p.id, p.roundName]));
 
-  const documents = docs.map(({ links, ...d }) => ({
+  const documents = docs.map(({ links, favorites, ...d }) => ({
     ...d,
     origin: 'UPLOAD',
+    favorite: (favorites ?? []).length > 0,
     versions: d.versions.map((v) => ({ ...v, byteSize: v.byteSize == null ? null : Number(v.byteSize) })),
     attachments: d.attachments.map((a) => ({ ...a, byteSize: a.byteSize == null ? null : Number(a.byteSize) })),
     projects: links
@@ -386,6 +397,7 @@ router.get('/documents', async (req, res) => {
       origin: 'SYSTEM',
       reportType: r.reportType,
       typeId: null,
+      favorite: false, // 발행 보고서는 그때그때 만드는 것이라 별을 붙이지 않는다.
       type: { name: r.reportType === 'pnl' ? '손익 보고' : '출고 보고', code: 'REPORT' },
       createdAt: r.createdAt,
       meta: { docDate: r.reportDate ? r.reportDate.toISOString().slice(0, 10) : null },
@@ -784,6 +796,28 @@ router.get('/documents/:id', async (req, res) => {
     projects: projects.map((p) => ({ id: p.id, name: p.roundName })),
     sources: sources.map((s) => ({ ...s, fields: s.fields.filter(([, v]) => v != null && v !== '') })),
   });
+});
+
+// 즐겨찾기 — 자주 보는 문서에 별을 붙인다. 사람마다 따로 둔다.
+// 같은 문서에 두 번 눌러도 한 줄만 남도록 (문서, 사람)에 유일 제약을 두었다.
+router.put('/documents/:id/favorite', async (req, res) => {
+  const userId = req.appUser?.id;
+  if (!userId) return res.status(401).json({ error: '로그인이 필요합니다.' });
+
+  const doc = await prisma.document.findUnique({ where: { id: req.params.id }, select: { deletedAt: true } });
+  if (!doc || doc.deletedAt) return res.status(404).json({ error: '문서를 찾을 수 없습니다.' });
+
+  const on = req.body?.favorite !== false;
+  if (on) {
+    await prisma.documentFavorite.upsert({
+      where: { documentId_userId: { documentId: req.params.id, userId } },
+      create: { documentId: req.params.id, userId },
+      update: {},
+    });
+  } else {
+    await prisma.documentFavorite.deleteMany({ where: { documentId: req.params.id, userId } });
+  }
+  res.json({ favorite: on });
 });
 
 // 메타 수정 — 제목·비고·분류·문서일자·실물 보관 여부를 고친다.

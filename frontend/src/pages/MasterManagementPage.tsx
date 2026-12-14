@@ -33,7 +33,7 @@ interface CodeGroup {
 const labelCls = 'mb-1.5 block text-[13px] font-semibold text-text-mid';
 const show = (v?: string | null) => (v == null || v === '' ? '-' : v);
 
-const VENDOR_TYPES = ['매입처', '매각처', '자회사', '폐기물업체'];
+const VENDOR_TYPES = ['매입처', '매각처', '자회사', '폐기물업체', '정비업체'];
 const USAGE_TYPES = ['공용', '매입전용', '매출전용'];
 
 const iconBtnCls = 'rounded-[6px] p-1 text-text-sub hover:bg-hover hover:text-text-strong';

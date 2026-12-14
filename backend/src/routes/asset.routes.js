@@ -255,15 +255,37 @@ router.post('/:id/promote', async (req, res) => {
 });
 
 // 오타로 생긴 차량번호를 지운다. 과거 계근 기록은 문자열로 남아 있어 영향받지 않는다.
+// 회사자산이라도 딸린 기록이 하나도 없으면 지울 수 있다.
+// 관리대장에 관리번호 대신 '임대'처럼 적혀 들어온 줄은 자산이 아니므로 지울 길이 있어야 한다.
+// 기록이 한 건이라도 있으면 무엇이 걸려 있는지 알려 주고 막는다 — 지우면 그 기록도 같이 사라진다.
+const DELETE_GUARDS = [
+  ['maintenances', '정비 이력'],
+  ['movements', '이동 내역'],
+  ['attachments', '첨부'],
+  ['schedules', '일정'],
+  ['fitsOn', '사용 가능 장비'],
+  ['fittedBy', '붙는 어태치'],
+];
+
 router.delete('/:id', async (req, res) => {
   const asset = await prisma.asset.findUnique({
     where: { id: req.params.id },
-    select: { isCompanyAsset: true, _count: { select: { maintenances: true } } },
+    select: {
+      isCompanyAsset: true,
+      _count: { select: Object.fromEntries(DELETE_GUARDS.map(([k]) => [k, true])) },
+    },
   });
   if (!asset) return res.status(404).json({ error: '자산을 찾을 수 없습니다.' });
-  if (asset.isCompanyAsset) {
-    return res.status(400).json({ error: '회사자산은 삭제하지 않습니다. 상태를 매각·폐기로 바꾸세요.' });
+
+  const linked = DELETE_GUARDS.filter(([k]) => asset._count[k] > 0).map(
+    ([k, label]) => `${label} ${asset._count[k]}건`,
+  );
+  if (linked.length) {
+    return res.status(400).json({
+      error: `딸린 기록이 있어 삭제하지 않습니다 (${linked.join(' · ')}). 쓰지 않는 자산은 상태를 매각·폐기로 바꾸세요.`,
+    });
   }
+
   await prisma.asset.delete({ where: { id: req.params.id } });
   res.json({ ok: true });
 });
@@ -354,7 +376,8 @@ router.post('/:id/maintenances', async (req, res) => {
 });
 
 router.patch('/:id/maintenances/:maintId', async (req, res) => {
-  const { status, completedAt, action, cost } = req.body;
+  // 정비업체는 나중에 거래처로 등록되는 일이 많다. 이력을 다시 적지 않고 이어 붙일 수 있어야 한다.
+  const { status, completedAt, action, cost, vendorId } = req.body;
   const updated = await prisma.assetMaintenance.update({
     where: { id: req.params.maintId },
     data: {
@@ -362,6 +385,7 @@ router.patch('/:id/maintenances/:maintId', async (req, res) => {
       ...(completedAt !== undefined ? { completedAt: toISO(completedAt) } : {}),
       ...(action !== undefined ? { action } : {}),
       ...(cost !== undefined ? { cost: num(cost) } : {}),
+      ...(vendorId !== undefined ? { vendorId: vendorId || null } : {}),
     },
   });
   res.json(updated);
@@ -400,19 +424,44 @@ router.delete('/:id/fits/:fitId', async (req, res) => {
 
 // ── 이동 내역 ──
 router.post('/:id/movements', async (req, res) => {
-  const { moveDate, fromSite, toSite, memo } = req.body;
+  const { moveDate, fromSite, toSite, memo, withFitted } = req.body;
   if (!moveDate) return res.status(400).json({ error: 'moveDate는 필수입니다.' });
 
-  const movement = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const created = await tx.assetMovement.create({
       data: { assetId: req.params.id, moveDate: toISO(moveDate), fromSite, toSite, memo },
     });
     // 최신 도착지를 자산의 현재 위치로 반영한다.
     if (toSite) await tx.asset.update({ where: { id: req.params.id }, data: { location: toSite } });
-    return created;
+
+    // 장비를 옮기면 거기 붙은 어태치도 같이 간다. 한 대씩 다시 적지 않게 한 번에 옮긴다.
+    // 어태치의 이전위치는 장비가 아니라 그 어태치가 있던 자리로 남긴다.
+    const moved = [];
+    if (withFitted) {
+      const fits = await tx.assetFit.findMany({
+        where: { equipmentAssetId: req.params.id },
+        include: { attachmentAsset: { select: { id: true, assetNo: true, name: true, location: true } } },
+      });
+      for (const f of fits) {
+        const a = f.attachmentAsset;
+        if (!a) continue;
+        await tx.assetMovement.create({
+          data: {
+            assetId: a.id,
+            moveDate: toISO(moveDate),
+            fromSite: a.location ?? fromSite ?? null,
+            toSite: toSite ?? null,
+            memo: memo ? `${memo} (세트 이동)` : '세트 이동',
+          },
+        });
+        if (toSite) await tx.asset.update({ where: { id: a.id }, data: { location: toSite } });
+        moved.push({ assetNo: a.assetNo, name: a.name });
+      }
+    }
+    return { ...created, movedFitted: moved };
   });
 
-  res.status(201).json(movement);
+  res.status(201).json(result);
 });
 
 router.delete('/:id/movements/:movementId', async (req, res) => {

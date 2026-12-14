@@ -44,26 +44,27 @@ model Permission {
 }
 
 model AppUser {
-  id          String    @id @default(uuid())
-  firebaseUid String    @unique @map("firebase_uid")
-  email       String    @unique
-  name        String?
-  phone       String?   @map("phone") // 가입 신청 시 입력 — 승인 전 본인 확인 연락용
-  role        String    @default("worker") @map("role") // worker(업무 담당자) | admin(관리자)
-  status      String    @default("pending") @map("status") // pending | approved | rejected
-  createdAt   DateTime  @default(now()) @map("created_at")
-  approvedAt  DateTime? @map("approved_at")
-  lastLoginAt DateTime? @map("last_login_at") // 마지막 접속 시각
-  lastLoginIp String?   @map("last_login_ip") // 마지막 접속 IP
-  loginCount  Int       @default(0) @map("login_count")
+  id           String             @id @default(uuid())
+  firebaseUid  String             @unique @map("firebase_uid")
+  email        String             @unique
+  name         String?
+  phone        String?            @map("phone") // 가입 신청 시 입력 — 승인 전 본인 확인 연락용
+  role         String             @default("worker") @map("role") // worker(업무 담당자) | admin(관리자)
+  status       String             @default("pending") @map("status") // pending | approved | rejected
+  createdAt    DateTime           @default(now()) @map("created_at")
+  approvedAt   DateTime?          @map("approved_at")
+  lastLoginAt  DateTime?          @map("last_login_at") // 마지막 접속 시각
+  lastLoginIp  String?            @map("last_login_ip") // 마지막 접속 IP
+  loginCount   Int                @default(0) @map("login_count")
   // 출퇴근을 찍을 때 "나"가 누구인지. 비어 있으면 화면에서 직접 고른다.
   // 다섯 계층 중 어디인지 — admin · operator · staff · viewer · field.
   // 기존 role(admin/worker)은 그대로 두어 관리자 판정이 깨지지 않게 한다.
-  roleKey     String?   @map("role_key")
-  employeeId  String?   @map("employee_id")
-  employee    Employee? @relation(fields: [employeeId], references: [id])
+  roleKey      String?            @map("role_key")
+  employeeId   String?            @map("employee_id")
+  employee     Employee?          @relation(fields: [employeeId], references: [id])
+  docFavorites DocumentFavorite[]
   // 화면 모드 — dark(어두운 청색) | light(밝게) | system(기기 설정 따름). 고른 모드를 계정에 남겨 다음에도 그대로 연다.
-  themeMode   String    @default("dark") @map("theme_mode")
+  themeMode    String             @default("dark") @map("theme_mode")
 
   auditLogs AuditLog[]
 
@@ -513,12 +514,12 @@ model OutboundSale {
   createdAt        DateTime   @default(now()) @map("created_at")
   deletedAt        DateTime?  @map("deleted_at") // 소프트 삭제
 
-  attachments    Attachment[]
-  transport      Transport?
-  transportCost  Decimal?        @map("transport_cost") @db.Decimal(14, 2)
+  attachments   Attachment[]
+  transport     Transport?
+  transportCost Decimal?        @map("transport_cost") @db.Decimal(14, 2)
   // 세금계산서와 맞추려 공급가액과 따로 적는다(요청 2026-11-13).
-  transportTax   Decimal?        @map("transport_tax") @db.Decimal(14, 2)
-  splits         OutboundSplit[]
+  transportTax  Decimal?        @map("transport_tax") @db.Decimal(14, 2)
+  splits        OutboundSplit[]
 
   @@map("outbound_sale")
 }
@@ -1123,9 +1124,25 @@ model Document {
   versions    DocumentVersion[]
   links       DocumentLink[]
   attachments DocumentAttachment[]
+  favorites   DocumentFavorite[]
 
   @@index([typeId, status, createdAt])
   @@map("document")
+}
+
+// 즐겨찾기 — 자주 보는 문서를 사람마다 따로 표시해 둔다.
+// 문서 자체가 아니라 사람과 문서의 짝이므로 별도 표로 둔다.
+model DocumentFavorite {
+  id         String   @id @default(uuid())
+  documentId String   @map("document_id")
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId     String   @map("user_id")
+  user       AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([documentId, userId])
+  @@index([userId])
+  @@map("document_favorite")
 }
 
 // 버전 — append-only. 수정은 새 버전 추가로만 한다.
