@@ -43,33 +43,92 @@ async function collectConfirmable({ from, to, projectId }) {
       ...(projectId ? { projectId } : {}),
       ...(Object.keys(range).length ? { outboundDate: range } : {}),
     },
-    include: { buyer: { select: { id: true, name: true } }, item: { select: { itemCode: true, itemName: true } } },
+    include: {
+      buyer: { select: { id: true, name: true } },
+      item: { select: { itemCode: true, itemName: true } },
+      project: { select: { roundName: true } },
+    },
     orderBy: [{ outboundDate: 'asc' }, { createdAt: 'asc' }],
   });
 
-  // 같은 날짜·업체·품목은 하나로 — 나중 것이 이긴다.
-  const picked = new Map();
+  // 제외한 출고도 어떤 건이었는지 줄 단위로 보여 준다 (고객 의견 2026-12-15).
+  const outOf = (r, 사유) => ({
+    id: r.id,
+    사유,
+    day: kstDayString(r.outboundDate),
+    vendorName: r.buyer?.name ?? null,
+    itemName: r.item?.itemName ?? null,
+    price: r.unitPrice === null ? null : Number(r.unitPrice),
+  });
+
+  // 같은 날짜·업체·품목은 하나로 — 나중 것이 이긴다. 묶인 출고는 근거로 남긴다.
+  const groups = new Map();
   const dropped = [];
   for (const r of rows) {
     if (!r.buyerId || !r.itemCode || Number(r.unitPrice) <= 0) {
-      dropped.push({ id: r.id, 사유: !r.buyerId ? '거래처 없음' : !r.itemCode ? '품목 없음' : '단가 0' });
+      dropped.push(outOf(r, !r.buyerId ? '거래처 없음' : !r.itemCode ? '품목 없음' : '단가 0'));
       continue;
     }
     const day = kstDayString(r.outboundDate);
     const key = `${r.buyerId}::${r.itemCode}::${day}`;
-    if (picked.has(key)) dropped.push({ id: picked.get(key).id, 사유: '같은 날짜·업체·품목 중복 (나중 것을 남김)' });
-    picked.set(key, {
+    const g = groups.get(key) ?? [];
+    if (g.length) dropped.push(outOf(g[g.length - 1], '같은 날짜·업체·품목 중복 (나중 것을 남김)'));
+    g.push(r);
+    groups.set(key, g);
+  }
+
+  const picked = [...groups.entries()].map(([key, g]) => {
+    const r = g[g.length - 1];
+    const price = Number(r.unitPrice);
+    const paid = g.map((x) => kstDayString(x.paidDate)).sort();
+    return {
       id: r.id,
       key,
       vendorId: r.buyerId,
       vendorName: r.buyer?.name ?? null,
       itemCode: r.itemCode,
       itemName: r.item?.itemName ?? null,
-      day,
-      price: Number(r.unitPrice),
-    });
+      day: kstDayString(r.outboundDate),
+      price,
+      // 근거 — 이 단가가 나온 출고들.
+      outboundCount: g.length,
+      settledWeight: g.reduce((sum, x) => sum + Number(x.settledWeight ?? 0), 0),
+      paidDate: paid[paid.length - 1] ?? null,
+      projects: [...new Set(g.map((x) => x.project?.roundName).filter(Boolean))],
+      // 같은 날 다른 단가로 적힌 출고가 있었으면 그 값들.
+      otherPrices: [...new Set(g.map((x) => Number(x.unitPrice)))].filter((p) => p !== price),
+    };
+  });
+
+  // 상태 — 단가 내역에 이미 있는지. 적용(/confirm)이 찾는 방식 그대로 업체·품목코드로 찾는다.
+  const vis = picked.length
+    ? await prisma.vendorItem.findMany({
+        where: {
+          vendorId: { in: [...new Set(picked.map((r) => r.vendorId))] },
+          itemCode: { in: [...new Set(picked.map((r) => r.itemCode))] },
+        },
+        select: { id: true, vendorId: true, itemCode: true },
+      })
+    : [];
+  const viOf = new Map();
+  for (const v of vis) {
+    const k = `${v.vendorId}::${v.itemCode}`;
+    if (!viOf.has(k)) viOf.set(k, v.id);
   }
-  return { rows: [...picked.values()], dropped };
+  const prices = viOf.size
+    ? await prisma.vendorPrice.findMany({
+        where: { vendorItemId: { in: [...viOf.values()] }, priceType: '실제', deletedAt: null },
+        select: { vendorItemId: true, effectiveDate: true, price: true },
+      })
+    : [];
+  const priceOf = new Map(prices.map((p) => [`${p.vendorItemId}::${dayOf(p.effectiveDate)}`, Number(p.price)]));
+  for (const r of picked) {
+    const vi = viOf.get(`${r.vendorId}::${r.itemCode}`);
+    const cur = vi ? priceOf.get(`${vi}::${r.day}`) : undefined;
+    r.currentPrice = cur ?? null;
+    r.status = !vi ? 'newItem' : cur === undefined ? 'new' : cur === r.price ? 'same' : 'changed';
+  }
+  return { rows: picked, dropped };
 }
 
 router.get('/confirmable', async (req, res) => {
