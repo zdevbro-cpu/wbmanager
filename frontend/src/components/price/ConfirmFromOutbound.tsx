@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { CheckCheck, RefreshCw } from 'lucide-react';
 import { api } from '../../api/client';
 import { DateField } from '../ui/DateField';
@@ -38,6 +38,17 @@ interface Row {
   otherPrices?: number[];
   currentPrice?: number | null;
   status?: Status;
+  sources?: Source[];
+}
+interface Source {
+  id: string;
+  day: string;
+  vehicleNo: string | null;
+  settledWeight: number;
+  price: number;
+  paidDate: string;
+  project: string | null;
+  used: boolean;
 }
 interface Dropped {
   id: string;
@@ -62,6 +73,15 @@ export function ConfirmFromOutbound() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [showDropped, setShowDropped] = useState(false);
+  // 「출고 N건」을 눌러 펼친 줄.
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggleOpen = (key: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const load = useCallback(() => {
     const params = new URLSearchParams();
@@ -150,7 +170,8 @@ export function ConfirmFromOutbound() {
           </thead>
           <tbody>
             {(data?.rows ?? []).map((r) => (
-              <tr key={r.key} className={trCls}>
+              <Fragment key={r.key}>
+              <tr className={trCls}>
                 <td className={tdCls}>
                   <input
                     type="checkbox"
@@ -189,11 +210,63 @@ export function ConfirmFromOutbound() {
                   )}
                 </td>
                 <td className={`${tdCls} text-[12.5px] text-text-sub`}>
-                  {r.outboundCount !== undefined && `출고 ${r.outboundCount}건 · 정산 ${formatNumber(r.settledWeight)}kg`}
+                  {r.outboundCount !== undefined &&
+                    ((r.sources ?? []).length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleOpen(r.key)}
+                        className="font-semibold text-primary underline"
+                        aria-expanded={open.has(r.key)}
+                      >
+                        출고 {r.outboundCount}건 {open.has(r.key) ? '▴' : '▾'}
+                      </button>
+                    ) : (
+                      `출고 ${r.outboundCount}건`
+                    ))}
+                  {r.outboundCount !== undefined && ` · 정산 ${formatNumber(r.settledWeight)}kg`}
                   {r.paidDate && ` · 입금 ${r.paidDate}`}
                   {(r.projects ?? []).length > 0 && <div className="text-text-faint">{(r.projects ?? []).join(', ')}</div>}
                 </td>
               </tr>
+              {open.has(r.key) && (r.sources ?? []).length > 0 && (
+                <tr className="border-b border-border">
+                  <td colSpan={7} className="px-4 pb-3">
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="border-y border-border">
+                          <th className={thCls}>출고일</th>
+                          <th className={thCls}>차량번호</th>
+                          <th className={thNumCls}>정산중량(kg)</th>
+                          <th className={thNumCls}>단가(원/kg)</th>
+                          <th className={thCls}>입금일</th>
+                          <th className={thCls}>프로젝트</th>
+                          <th className={thCls}>단가 사용</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(r.sources ?? []).map((s) => (
+                          <tr key={s.id} className={trCls}>
+                            <td className={`${tdCls} tabular whitespace-nowrap`}>{s.day}</td>
+                            <td className={tdCls}>{s.vehicleNo ?? '-'}</td>
+                            <td className={tdNumCls}>{formatNumber(s.settledWeight)}</td>
+                            <td className={tdNumCls}>{formatNumber(s.price)}원</td>
+                            <td className={`${tdCls} tabular whitespace-nowrap`}>{s.paidDate}</td>
+                            <td className={tdCls}>{s.project ?? '-'}</td>
+                            <td className={tdCls}>
+                              {s.used ? (
+                                <span className="font-semibold text-success">사용 (나중 것)</span>
+                              ) : (
+                                <span className="text-text-faint">-</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
             {(data?.rows ?? []).length === 0 && (
               <tr>

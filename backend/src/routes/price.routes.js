@@ -97,6 +97,18 @@ async function collectConfirmable({ from, to, projectId }) {
       projects: [...new Set(g.map((x) => x.project?.roundName).filter(Boolean))],
       // 같은 날 다른 단가로 적힌 출고가 있었으면 그 값들.
       otherPrices: [...new Set(g.map((x) => Number(x.unitPrice)))].filter((p) => p !== price),
+      // 묶인 출고 한 건씩 — 화면에서 「출고 N건」을 누르면 펼쳐 보인다 (고객 의견 2026-12-15).
+      // 마지막 것이 실제로 쓰이는 단가다.
+      sources: g.map((x, i) => ({
+        id: x.id,
+        day: kstDayString(x.outboundDate),
+        vehicleNo: x.vehicleNo ?? null,
+        settledWeight: Number(x.settledWeight ?? 0),
+        price: Number(x.unitPrice),
+        paidDate: kstDayString(x.paidDate),
+        project: x.project?.roundName ?? null,
+        used: i === g.length - 1,
+      })),
     };
   });
 
