@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ClipboardPaste, Save } from 'lucide-react';
+import { ClipboardPaste, Plus, Save, X } from 'lucide-react';
 import { api } from '../../api/client';
-import { useVendors } from '../../hooks/useMasters';
+import { useItemMasters, useVendors } from '../../hooks/useMasters';
 import { SearchSelect } from '../SearchSelect';
 import { Badge } from '../ui/Badge';
 import { DateField } from '../ui/DateField';
@@ -19,10 +19,22 @@ interface Draft {
   memo: string;
 }
 
+// 이 업체에 아직 없는 품목을 이 화면에서 바로 더하는 줄(고객 커멘트 2026-12).
+// 다른 메뉴(마스터 관리 › 업체품목)에 먼저 다녀오지 않아도 된다. 품목은 품목 마스터에서
+// 고르므로 오타로 같은 품목이 둘 생기지 않고, 품목코드가 붙어 출고 때 최근 단가로도 잡힌다.
+interface NewRow extends Draft {
+  key: string;
+  itemCode: string;
+}
+
+const noSpace = (t: string) => t.replace(/\s/g, '');
+
 const today = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
 export function PriceEntryTab() {
   const { vendors } = useVendors();
+  const { items } = useItemMasters();
+  const [newRows, setNewRows] = useState<NewRow[]>([]);
   const [effectiveDate, setEffectiveDate] = useState(today());
   const [vendorId, setVendorId] = useState('');
   const [defaultType, setDefaultType] = useState<'실제' | '참고'>('실제');
@@ -35,6 +47,7 @@ export function PriceEntryTab() {
   const load = useCallback(() => {
     if (!vendorId) {
       setRows([]);
+      setNewRows([]);
       return;
     }
     api
@@ -42,6 +55,7 @@ export function PriceEntryTab() {
       .then((r) => {
         setRows(r);
         setDraft({});
+        setNewRows([]);
       });
   }, [vendorId, effectiveDate]);
 
@@ -56,49 +70,113 @@ export function PriceEntryTab() {
     }));
 
   const filled = Object.entries(draft).filter(([, d]) => d.isFree || d.price.trim() !== '');
+  // 품목을 고른 추가 줄은 단가가 비어 있어도 품목만이라도 등록한다.
+  const readyNew = newRows.filter((n) => n.itemCode);
+  const saveCount = filled.length + readyNew.length;
+
+  // 품목 마스터에서 고를 수 있는 것 — 이 업체에 이미 있거나 추가 줄에서 이미 고른 품목은 뺀다.
+  const taken = new Set([...rows.map((r) => noSpace(r.vendorItemName)), ...newRows.map((n) => n.itemCode)]);
+  const itemOptions = (current: string) =>
+    items
+      .filter((i) => i.itemCode === current || (!taken.has(i.itemCode) && !taken.has(noSpace(i.itemName))))
+      .map((i) => ({ value: i.itemCode, label: i.itemName }));
+
+  const blankNew = (): NewRow => ({
+    key: `${Date.now()}-${Math.random()}`,
+    itemCode: '',
+    price: '',
+    priceType: defaultType,
+    isFree: false,
+    memo: '',
+  });
+  const setNew = (key: string, patch: Partial<NewRow>) =>
+    setNewRows((list) => list.map((n) => (n.key === key ? { ...n, ...patch } : n)));
 
   const save = async () => {
-    if (!filled.length) return;
+    if (!saveCount) return;
     setBusy(true);
     try {
-      await api.post('/api/prices/bulk', {
-        rows: filled.map(([vendorItemId, d]) => ({
-          vendorItemId,
-          effectiveDate,
-          price: d.isFree ? 0 : Number(d.price),
-          priceType: d.priceType,
-          isFree: d.isFree,
-          memo: d.memo || null,
-          source: '수기',
-        })),
-      });
+      // 1) 추가 줄의 품목을 이 업체 품목으로 먼저 만든다. 단가는 업체 품목에 붙기 때문이다.
+      const created: { vendorItemId: string; d: Draft }[] = [];
+      for (const n of readyNew) {
+        const item = items.find((i) => i.itemCode === n.itemCode);
+        const vi = await api.post<{ id: string }>('/api/vendor-items', {
+          vendorId,
+          vendorItemName: item?.itemName ?? n.itemCode,
+          repItemName: item?.itemName ?? n.itemCode,
+          itemCode: n.itemCode,
+        });
+        created.push({ vendorItemId: vi.id, d: n });
+      }
+
+      // 2) 단가 — 기존 줄에 적은 것과 추가 줄에 적은 것을 한 번에 저장한다.
+      const priced = [
+        ...filled.map(([vendorItemId, d]) => ({ vendorItemId, d })),
+        ...created.filter(({ d }) => d.isFree || d.price.trim() !== ''),
+      ];
+      if (priced.length) {
+        await api.post('/api/prices/bulk', {
+          rows: priced.map(({ vendorItemId, d }) => ({
+            vendorItemId,
+            effectiveDate,
+            price: d.isFree ? 0 : Number(d.price),
+            priceType: d.priceType,
+            isFree: d.isFree,
+            memo: d.memo || null,
+            source: '수기',
+          })),
+        });
+      }
       load();
     } catch (e) {
       alert(e instanceof Error ? e.message : '저장하지 못했습니다.');
+      // 중간에 멈춰도 이미 만든 품목은 남는다 — 화면을 다시 읽어 지금 상태를 보여 준다.
+      load();
     } finally {
       setBusy(false);
     }
   };
 
   // 엑셀에서 「품목명 <탭> 단가」로 긁어 붙이면 해당 줄의 새 단가 칸이 채워진다.
+  // 쉼표는 칸을 나누는 데 쓰지 않는다 — 「12,300」이 12로 잘려 들어가던 것을 막는다.
+  // 이 업체에 없는 품목이라도 품목 마스터에 같은 이름이 있으면 추가 줄로 받아 준다.
   const applyPaste = () => {
-    const map = new Map(rows.map((r) => [r.vendorItemName.replace(/\s/g, ''), r.vendorItemId]));
+    const map = new Map(rows.map((r) => [noSpace(r.vendorItemName), r.vendorItemId]));
+    const master = new Map(items.map((i) => [noSpace(i.itemName), i.itemCode]));
     let hit = 0;
+    const missed: string[] = [];
     const next: Record<string, Draft> = { ...draft };
+    const added: NewRow[] = [...newRows];
     for (const line of pasteText.split(/\r?\n/)) {
-      const [rawName, rawPrice] = line.split(/[\t,;]|\s{2,}/);
+      const [rawName, rawPrice] = line.split(/[\t;]|\s{2,}/);
       if (!rawName || !rawPrice) continue;
-      const id = map.get(rawName.trim().replace(/\s/g, ''));
+      const name = noSpace(rawName.trim());
       const price = rawPrice.replace(/[^0-9.-]/g, '');
-      if (!id || !price) continue;
-      const base = next[id] ?? { price: '', priceType: defaultType, isFree: false, memo: '엑셀 붙여넣기' };
-      next[id] = { ...base, price };
-      hit += 1;
+      if (!name || !price) continue;
+      const id = map.get(name);
+      if (id) {
+        const base = next[id] ?? { price: '', priceType: defaultType, isFree: false, memo: '엑셀 붙여넣기' };
+        next[id] = { ...base, price };
+        hit += 1;
+        continue;
+      }
+      const itemCode = master.get(name);
+      if (itemCode) {
+        const at = added.findIndex((n) => n.itemCode === itemCode);
+        if (at >= 0) added[at] = { ...added[at], price };
+        else added.push({ ...blankNew(), itemCode, price, memo: '엑셀 붙여넣기' });
+        hit += 1;
+        continue;
+      }
+      missed.push(rawName.trim());
     }
     setDraft(next);
+    setNewRows(added);
     setPasteOpen(false);
     setPasteText('');
     if (!hit) alert('붙여 넣은 줄에서 품목을 찾지 못했습니다. 「품목명 [탭] 단가」 형태로 붙여 주세요.');
+    else if (missed.length)
+      alert(`품목 목록에 없는 이름이라 넣지 못했습니다: ${missed.join(', ')}\n품목 마스터에 먼저 등록하거나 이름을 맞춰 주세요.`);
   };
 
   return (
@@ -132,7 +210,7 @@ export function PriceEntryTab() {
         <button
           type="button"
           onClick={() => setPasteOpen((v) => !v)}
-          disabled={!rows.length}
+          disabled={!vendorId}
           className="inline-flex h-[38px] items-center gap-1.5 rounded-[8px] border border-border px-3 text-[13px] font-bold text-text-mid hover:bg-hover disabled:opacity-40"
         >
           <ClipboardPaste size={14} /> 엑셀 붙여넣기
@@ -140,10 +218,10 @@ export function PriceEntryTab() {
         <button
           type="button"
           onClick={save}
-          disabled={!filled.length || busy}
+          disabled={!saveCount || busy}
           className="ml-auto inline-flex h-[38px] items-center gap-1.5 rounded-[8px] bg-primary px-4 text-[13px] font-bold text-white hover:brightness-110 disabled:opacity-40"
         >
-          <Save size={14} /> {filled.length}건 저장
+          <Save size={14} /> {busy ? '저장 중...' : `${saveCount}건 저장`}
         </button>
       </div>
 
@@ -170,7 +248,13 @@ export function PriceEntryTab() {
       {rows.length > 0 && (
         <p className="mb-2 text-[12.5px] text-text-sub">
           {vendors.find((v) => v.id === vendorId)?.name}에 등록된 {rows.length}개 품목입니다. 바뀐 품목만 단가를 채우고
-          저장하세요 — 빈 칸은 저장되지 않습니다.
+          저장하세요 — 빈 칸은 저장되지 않습니다. 없는 품목은 표 아래 「품목 추가」로 넣으세요.
+        </p>
+      )}
+      {vendorId && rows.length === 0 && (
+        <p className="mb-2 text-[12.5px] text-text-sub">
+          {vendors.find((v) => v.id === vendorId)?.name}에 아직 등록된 품목이 없습니다. 표 아래 「품목 추가」로 품목을
+          고르고 단가를 함께 적어 저장하세요.
         </p>
       )}
 
@@ -247,16 +331,93 @@ export function PriceEntryTab() {
                 </tr>
               );
             })}
-            {!rows.length && (
+            {newRows.map((n) => (
+              <tr key={n.key} className={trCls}>
+                <td className={tdCls}>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setNewRows((list) => list.filter((x) => x.key !== n.key))}
+                      title="이 줄 빼기"
+                      aria-label="이 줄 빼기"
+                      className="rounded-[6px] p-1 text-text-faint hover:bg-hover hover:text-text-strong"
+                    >
+                      <X size={14} />
+                    </button>
+                    <div className="min-w-[180px] flex-1">
+                      <SearchSelect
+                        options={itemOptions(n.itemCode)}
+                        value={n.itemCode}
+                        onChange={(v) => setNew(n.key, { itemCode: v })}
+                        placeholder="품목 고르기"
+                        ariaLabel="추가할 품목"
+                      />
+                    </div>
+                  </div>
+                </td>
+                <td className={tdCls}>-</td>
+                <td className={tdNumCls}>-</td>
+                <td className={tdCls}>
+                  <Badge tone="amber">새 품목</Badge>
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  <div className="flex items-center justify-end gap-2">
+                    <label className="flex items-center gap-1 text-[12px] text-text-sub" title="0원 · 무상으로 저장">
+                      <input
+                        type="checkbox"
+                        checked={n.isFree}
+                        onChange={(e) => setNew(n.key, { isFree: e.target.checked })}
+                        className="h-3.5 w-3.5"
+                      />
+                      무상
+                    </label>
+                    <div className="w-[110px]">
+                      <NumberInput value={n.price} onChange={(v) => setNew(n.key, { price: v })} aria-label="새 품목 단가" />
+                    </div>
+                  </div>
+                </td>
+                <td className={tdCls}>
+                  <select
+                    value={n.priceType}
+                    onChange={(e) => setNew(n.key, { priceType: e.target.value as '실제' | '참고' })}
+                    className={`${inputCls} h-[32px] w-[86px] text-[12.5px]`}
+                    aria-label="새 품목 구분"
+                  >
+                    <option value="실제">실제</option>
+                    <option value="참고">참고</option>
+                  </select>
+                </td>
+                <td className={tdCls}>
+                  <input
+                    value={n.memo}
+                    onChange={(e) => setNew(n.key, { memo: e.target.value })}
+                    placeholder="-"
+                    className={`${inputCls} h-[32px] text-[12.5px]`}
+                    aria-label="새 품목 비고"
+                  />
+                </td>
+              </tr>
+            ))}
+            {!vendorId && (
               <tr>
                 <td colSpan={7} className="py-10 text-center text-[13px] text-text-faint">
-                  업체를 고르면 그 업체의 품목이 나옵니다. 품목은 「시스템 관리 › 마스터 관리 › 업체품목」에서 등록합니다.
+                  적용일과 업체를 고르면 그 업체의 품목이 줄지어 나옵니다. 품목이 없으면 「품목 추가」로 바로 넣을 수 있습니다.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {vendorId && (
+        <button
+          type="button"
+          onClick={() => setNewRows((list) => [...list, blankNew()])}
+          className="mt-2 inline-flex h-[38px] items-center gap-1.5 rounded-[8px] border border-border px-3 text-[13px] font-bold text-text-mid hover:bg-hover"
+        >
+          <Plus size={14} /> 품목 추가
+        </button>
+      )}
     </div>
   );
 }

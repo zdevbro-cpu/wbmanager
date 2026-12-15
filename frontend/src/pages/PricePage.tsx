@@ -8,12 +8,14 @@ import { ConfirmFromOutbound } from '../components/price/ConfirmFromOutbound';
 import { PriceNoticeTab } from '../components/price/PriceNoticeTab';
 import { LmeTab } from '../components/price/LmeTab';
 
-// 단가관리 — 메뉴 하나 안의 탭 5개. 엑셀 「단가관리」 파일 한 권을 그대로 대신한다.
-// 화면설계서 PRC-01~05.
+// 단가관리 — 메뉴 하나 안의 탭 6개. 엑셀 「단가관리」 파일 한 권을 그대로 대신한다.
+// 화면설계서 PRC-01~05. 「출고 단가 확정」은 단가 입력 탭 위에 있던 것을 따로 뺐다 —
+// 입력 칸이 확정 목록 아래로 밀려 보이지 않는다는 고객 커멘트(2026-12) 때문이다.
 const TABS = [
   { key: 'latest', label: '최신단가 현황' },
   { key: 'lookup', label: '단가조회 · 추이' },
   { key: 'entry', label: '단가 입력' },
+  { key: 'confirm', label: '출고 단가 확정' },
   { key: 'notice', label: '공지 등록' },
   { key: 'lme', label: 'LME 계산기' },
 ] as const;
@@ -58,13 +60,9 @@ export function PricePage() {
 
       {tab === 'latest' && <LatestPriceTab onOpenItem={openLookup} />}
       {tab === 'lookup' && <PriceLookupTab initialItemId={focusItemId} />}
-      {tab === 'entry' && (
-        <div className="flex flex-col gap-4">
-          {/* 출고 실적에서 단가를 확정해 올리는 자리(요청 2026-11-13). */}
-          <ConfirmFromOutbound />
-          <PriceEntryTab />
-        </div>
-      )}
+      {tab === 'entry' && <PriceEntryTab />}
+      {/* 출고 실적에서 단가를 확정해 올리는 자리(요청 2026-11-13). */}
+      {tab === 'confirm' && <ConfirmFromOutbound />}
       {tab === 'notice' && <PriceNoticeTab />}
       {tab === 'lme' && <LmeTab />}
     </div>
