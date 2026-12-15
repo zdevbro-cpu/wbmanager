@@ -245,6 +245,23 @@ export function PriceEntryTab() {
             ariaLabel="업체"
           />
         </label>
+        {/* 품목 추가는 업체 바로 옆에 둔다 — 적용일 → 업체 → 품목 → 단가 순서대로 이어지고,
+            품목이 많은 업체에서도 표 끝까지 내려가지 않아도 된다(고객 의견 2026-12-15).
+            표 밖이라 펼친 목록이 표 틀에 잘리지 않는다. 고른 품목 줄은 표 맨 위에 붙는다. */}
+        <label className="w-[220px]">
+          <span className="mb-1 inline-flex items-center gap-1 text-[12px] font-semibold text-text-sub">
+            <Plus size={12} /> 품목 추가
+          </span>
+          <SearchSelect
+            options={vendorId ? itemOptions('') : []}
+            value=""
+            onChange={(v) => {
+              if (v && vendorId) setNewRows((list) => [newRowFor(v), ...list]);
+            }}
+            placeholder={vendorId ? '품목 고르기' : '업체를 먼저 고르세요'}
+            ariaLabel="추가할 품목"
+          />
+        </label>
         <label className="w-[130px]">
           <span className="mb-1 block text-[12px] font-semibold text-text-sub">구분 기본값</span>
           <select
@@ -297,12 +314,12 @@ export function PriceEntryTab() {
       {rows.length > 0 && (
         <p className="mb-2 text-[12.5px] text-text-sub">
           {vendors.find((v) => v.id === vendorId)?.name}에 등록된 {rows.length}개 품목입니다. 바뀐 품목만 단가를 채우고
-          저장하세요 — 빈 칸은 저장되지 않습니다. 없는 품목은 표 아래 「품목 추가」로 넣으세요.
+          저장하세요 — 빈 칸은 저장되지 않습니다. 없는 품목은 위쪽 「품목 추가」로 넣으세요.
         </p>
       )}
       {vendorId && rows.length === 0 && (
         <p className="mb-2 text-[12.5px] text-text-sub">
-          {vendors.find((v) => v.id === vendorId)?.name}에 아직 등록된 품목이 없습니다. 표 아래 「품목 추가」로 품목을
+          {vendors.find((v) => v.id === vendorId)?.name}에 아직 등록된 품목이 없습니다. 위쪽 「품목 추가」로 품목을
           고르고 단가를 함께 적어 저장하세요.
         </p>
       )}
@@ -321,65 +338,7 @@ export function PriceEntryTab() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => {
-              const d = draft[r.vendorItemId];
-              return (
-                <tr key={r.vendorItemId} className={trCls}>
-                  <td className={`${tdCls} font-semibold text-text-strong`}>{r.vendorItemName}</td>
-                  <td className={tdCls}>{r.series ?? '-'}</td>
-                  <td className={tdNumCls}>{r.isFree ? '무상' : r.price == null ? '-' : `${r.price.toLocaleString()}원`}</td>
-                  <td className={tdCls}>
-                    {r.priceType ? (
-                      <Badge tone={r.priceType === '실제' ? 'green' : 'slate'}>
-                        {r.priceType} {r.effectiveDate?.slice(5)}
-                      </Badge>
-                    ) : (
-                      <span className="text-text-faint">기록 없음</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5 text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <label className="flex items-center gap-1 text-[12px] text-text-sub" title="0원 · 무상으로 저장">
-                        <input
-                          type="checkbox"
-                          checked={d?.isFree ?? false}
-                          onChange={(e) => setCell(r.vendorItemId, { isFree: e.target.checked })}
-                          className="h-3.5 w-3.5"
-                        />
-                        무상
-                      </label>
-                      <div className="w-[110px]">
-                        <NumberInput
-                          value={d?.price ?? ''}
-                          onChange={(v) => setCell(r.vendorItemId, { price: v })}
-                          aria-label={`${r.vendorItemName} 새 단가`}
-                        />
-                      </div>
-                    </div>
-                  </td>
-                  <td className={tdCls}>
-                    <select
-                      value={d?.priceType ?? defaultType}
-                      onChange={(e) => setCell(r.vendorItemId, { priceType: e.target.value as '실제' | '참고' })}
-                      className={`${inputCls} h-[32px] w-[86px] text-[12.5px]`}
-                      aria-label={`${r.vendorItemName} 구분`}
-                    >
-                      <option value="실제">실제</option>
-                      <option value="참고">참고</option>
-                    </select>
-                  </td>
-                  <td className={tdCls}>
-                    <input
-                      value={d?.memo ?? ''}
-                      onChange={(e) => setCell(r.vendorItemId, { memo: e.target.value })}
-                      placeholder="-"
-                      className={`${inputCls} h-[32px] text-[12.5px]`}
-                      aria-label={`${r.vendorItemName} 비고`}
-                    />
-                  </td>
-                </tr>
-              );
-            })}
+            {/* 새로 고른 품목은 표 맨 위에 둔다 — 위쪽 「품목 추가」에서 고른 바로 아래에서 단가를 적게. */}
             {newRows.map((n) => (
               <tr key={n.key} className={trCls}>
                 <td className={tdCls}>
@@ -451,6 +410,65 @@ export function PriceEntryTab() {
                 </td>
               </tr>
             ))}
+            {rows.map((r) => {
+              const d = draft[r.vendorItemId];
+              return (
+                <tr key={r.vendorItemId} className={trCls}>
+                  <td className={`${tdCls} font-semibold text-text-strong`}>{r.vendorItemName}</td>
+                  <td className={tdCls}>{r.series ?? '-'}</td>
+                  <td className={tdNumCls}>{r.isFree ? '무상' : r.price == null ? '-' : `${r.price.toLocaleString()}원`}</td>
+                  <td className={tdCls}>
+                    {r.priceType ? (
+                      <Badge tone={r.priceType === '실제' ? 'green' : 'slate'}>
+                        {r.priceType} {r.effectiveDate?.slice(5)}
+                      </Badge>
+                    ) : (
+                      <span className="text-text-faint">기록 없음</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-1.5 text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <label className="flex items-center gap-1 text-[12px] text-text-sub" title="0원 · 무상으로 저장">
+                        <input
+                          type="checkbox"
+                          checked={d?.isFree ?? false}
+                          onChange={(e) => setCell(r.vendorItemId, { isFree: e.target.checked })}
+                          className="h-3.5 w-3.5"
+                        />
+                        무상
+                      </label>
+                      <div className="w-[110px]">
+                        <NumberInput
+                          value={d?.price ?? ''}
+                          onChange={(v) => setCell(r.vendorItemId, { price: v })}
+                          aria-label={`${r.vendorItemName} 새 단가`}
+                        />
+                      </div>
+                    </div>
+                  </td>
+                  <td className={tdCls}>
+                    <select
+                      value={d?.priceType ?? defaultType}
+                      onChange={(e) => setCell(r.vendorItemId, { priceType: e.target.value as '실제' | '참고' })}
+                      className={`${inputCls} h-[32px] w-[86px] text-[12.5px]`}
+                      aria-label={`${r.vendorItemName} 구분`}
+                    >
+                      <option value="실제">실제</option>
+                      <option value="참고">참고</option>
+                    </select>
+                  </td>
+                  <td className={tdCls}>
+                    <input
+                      value={d?.memo ?? ''}
+                      onChange={(e) => setCell(r.vendorItemId, { memo: e.target.value })}
+                      placeholder="-"
+                      className={`${inputCls} h-[32px] text-[12.5px]`}
+                      aria-label={`${r.vendorItemName} 비고`}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
             {!vendorId && (
               <tr>
                 <td colSpan={7} className="py-10 text-center text-[13px] text-text-faint">
@@ -466,27 +484,6 @@ export function PriceEntryTab() {
           ))}
         </datalist>
       </div>
-
-      {/* 품목 고르기는 표 밖에 둔다 — 표 틀이 넘치는 부분을 잘라 내어, 표 안에 두면
-          펼친 목록이 보이지 않았다(2026-12-15 확인). 고르면 그 품목 줄이 표에 더해진다. */}
-      {vendorId && (
-        <div className="mt-2 flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-[13px] font-bold text-text-mid">
-            <Plus size={14} /> 품목 추가
-          </span>
-          <div className="w-[260px]">
-            <SearchSelect
-              options={itemOptions('')}
-              value=""
-              onChange={(v) => {
-                if (v) setNewRows((list) => [...list, newRowFor(v)]);
-              }}
-              placeholder="품목 고르기"
-              ariaLabel="추가할 품목"
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
