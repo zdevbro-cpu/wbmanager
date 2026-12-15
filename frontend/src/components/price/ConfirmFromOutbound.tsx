@@ -116,7 +116,7 @@ export function ConfirmFromOutbound() {
               <th className={thCls}>적용일</th>
               <th className={thCls}>거래처</th>
               <th className={thCls}>품목</th>
-              <th className={thNumCls}>단가</th>
+              <th className={thNumCls}>단가(원/kg)</th>
             </tr>
           </thead>
           <tbody>
@@ -139,7 +139,7 @@ export function ConfirmFromOutbound() {
                 <td className={`${tdCls} tabular whitespace-nowrap`}>{r.day}</td>
                 <td className={tdCls}>{r.vendorName ?? '-'}</td>
                 <td className={tdCls}>{r.itemName ?? '-'}</td>
-                <td className={tdNumCls}>{formatNumber(r.price)}</td>
+                <td className={tdNumCls}>{formatNumber(r.price)}원</td>
               </tr>
             ))}
             {(data?.rows ?? []).length === 0 && (
