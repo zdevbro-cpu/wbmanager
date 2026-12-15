@@ -1018,7 +1018,9 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
       <div className="w-full max-w-[820px] rounded-[14px] border border-border bg-card p-5">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-[16px] font-extrabold text-text-strong">
-            <Boxes size={17} className="text-primary" /> {asset?.assetNo} {asset?.name}
+            <Boxes size={17} className="text-primary" /> {asset?.assetNo}
+            {/* 자산명이 관리번호와 같으면(엑셀 일괄 등록 차량) 한 번만 보인다. */}
+            {asset?.name && asset.name !== asset.assetNo ? ` ${asset.name}` : ''}
           </h2>
           <button type="button" onClick={onClose} className={outlineBtnCls}>
             닫기
@@ -1162,7 +1164,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                   className="ml-auto"
                   fileName={`정비내역_${asset.assetNo}`}
                   conditions={conditionText([
-                    ['자산', `${asset.assetNo} ${asset.name}`],
+                    ['자산', asset.name && asset.name !== asset.assetNo ? `${asset.assetNo} ${asset.name}` : asset.assetNo],
                     ['건수', String((asset.maintenances ?? []).length)],
                   ])}
                   sheets={[
@@ -1426,8 +1428,9 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                     <option value="">장비 선택</option>
                     {fitCandidates.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.assetNo} · {c.name}
-                        {c.modelName ? ` (${c.modelName})` : ''}
+                        {c.assetNo}
+                        {c.name && c.name !== c.assetNo ? ` · ${c.name}` : ''}
+                        {c.modelName && c.modelName !== c.name && c.modelName !== c.assetNo ? ` (${c.modelName})` : ''}
                       </option>
                     ))}
                   </select>
