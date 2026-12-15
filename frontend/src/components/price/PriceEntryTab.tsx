@@ -344,15 +344,9 @@ export function PriceEntryTab() {
                     >
                       <X size={14} />
                     </button>
-                    <div className="min-w-[180px] flex-1">
-                      <SearchSelect
-                        options={itemOptions(n.itemCode)}
-                        value={n.itemCode}
-                        onChange={(v) => setNew(n.key, { itemCode: v })}
-                        placeholder="품목 고르기"
-                        ariaLabel="추가할 품목"
-                      />
-                    </div>
+                    <span className="font-semibold text-text-strong">
+                      {items.find((i) => i.itemCode === n.itemCode)?.itemName ?? n.itemCode}
+                    </span>
                   </div>
                 </td>
                 <td className={tdCls}>-</td>
@@ -409,14 +403,25 @@ export function PriceEntryTab() {
         </table>
       </div>
 
+      {/* 품목 고르기는 표 밖에 둔다 — 표 틀이 넘치는 부분을 잘라 내어, 표 안에 두면
+          펼친 목록이 보이지 않았다(2026-12-15 확인). 고르면 그 품목 줄이 표에 더해진다. */}
       {vendorId && (
-        <button
-          type="button"
-          onClick={() => setNewRows((list) => [...list, blankNew()])}
-          className="mt-2 inline-flex h-[38px] items-center gap-1.5 rounded-[8px] border border-border px-3 text-[13px] font-bold text-text-mid hover:bg-hover"
-        >
-          <Plus size={14} /> 품목 추가
-        </button>
+        <div className="mt-2 flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-[13px] font-bold text-text-mid">
+            <Plus size={14} /> 품목 추가
+          </span>
+          <div className="w-[260px]">
+            <SearchSelect
+              options={itemOptions('')}
+              value=""
+              onChange={(v) => {
+                if (v) setNewRows((list) => [...list, { ...blankNew(), itemCode: v }]);
+              }}
+              placeholder="품목 고르기"
+              ariaLabel="추가할 품목"
+            />
+          </div>
+        </div>
       )}
     </div>
   );
