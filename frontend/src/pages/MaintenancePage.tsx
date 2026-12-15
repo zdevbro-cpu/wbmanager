@@ -505,12 +505,17 @@ export function MaintenancePage({ embedded = false }: { embedded?: boolean } = {
         <FormModal title="정비 등록" icon={Wrench} onClose={() => setOpen(false)}>
           <div className="mb-3">
             <label className="mb-1.5 block text-[13px] font-semibold text-text-mid">자산 (회사자산만)</label>
-            <select value={openAssetId} onChange={(e) => setOpenAssetId(e.target.value)} className={inputCls}>
+            <select value={openAssetId} onChange={(e) => setOpenAssetId(e.target.value)} className={`${inputCls} max-w-[360px]`}>
               <option value="">선택</option>
               {assets.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.assetNo} {a.name}
-                  {a.vehicle?.plateNo ? ` (${a.vehicle.plateNo})` : ''}
+                  {/* 엑셀 일괄 등록에서 관리번호·자산명이 비어 차량번호로 채워진 자산은
+                      세 칸이 같아 「103호8494 103호8494 (103호8494)」로 보였다 — 같은 값은 한 번만. */}
+                  {a.assetNo}
+                  {a.name && a.name !== a.assetNo ? ` ${a.name}` : ''}
+                  {a.vehicle?.plateNo && a.vehicle.plateNo !== a.assetNo && a.vehicle.plateNo !== a.name
+                    ? ` (${a.vehicle.plateNo})`
+                    : ''}
                 </option>
               ))}
             </select>

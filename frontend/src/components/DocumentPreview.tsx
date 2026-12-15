@@ -278,8 +278,9 @@ export function DocumentPreview({
           )}
           {state === 'ready' && kind === 'pdf' && <iframe src={url} title={fileName} className="h-full w-full border-0" />}
           {state === 'ready' && kind === 'image' && (
-            <div className="flex h-full items-start justify-center p-4">
-              <img src={url} alt={fileName} className="max-w-full" />
+            // 사진은 창 안에 통째로 들어오게 — 스크롤 없이 한 화면에 (고객 의견 2026-12-15).
+            <div className="flex h-full items-center justify-center p-4">
+              <img src={url} alt={fileName} className="max-h-full max-w-full object-contain" />
             </div>
           )}
           {state === 'ready' && kind === 'text' && (

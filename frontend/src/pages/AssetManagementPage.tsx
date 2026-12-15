@@ -341,7 +341,7 @@ export function AssetManagementPage() {
                       ? '-'
                       : (a.fitsOn ?? []).map((f) => f.equipmentAsset?.name).filter(Boolean).join(', ')}
                   </td>
-                  <td className={tdCls}>
+                  <td className={`${tdCls} whitespace-nowrap`}>
                     <Badge tone={STATUS_TONE[a.status] ?? 'slate'}>{a.status}</Badge>
                   </td>
                   <td className={`${tdCls} whitespace-nowrap`}>
