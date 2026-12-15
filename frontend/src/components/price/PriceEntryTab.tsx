@@ -25,6 +25,9 @@ interface Draft {
 interface NewRow extends Draft {
   key: string;
   itemCode: string;
+  // 계열 — 매각처 공지(「고철 10원 인하」)를 계열 단위로 일괄 반영할 때 묶는 이름이다.
+  // 비어 있으면 공지 반영에서 빠지므로, 품목 마스터 분류를 기본으로 채우고 고칠 수 있게 둔다.
+  series: string;
 }
 
 const noSpace = (t: string) => t.replace(/\s/g, '');
@@ -43,6 +46,16 @@ export function PriceEntryTab() {
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [busy, setBusy] = useState(false);
+  // 모든 업체의 업체 품목 — 다른 업체가 같은 품목에 쓴 계열을 기본값으로 가져오는 데 쓴다.
+  const [allVendorItems, setAllVendorItems] = useState<{ itemCode: string | null; vendorItemName: string; series: string | null }[]>([]);
+
+  const loadAllVendorItems = useCallback(() => {
+    api.get<typeof allVendorItems>('/api/vendor-items?includeInactive=1').then(setAllVendorItems);
+  }, []);
+
+  useEffect(() => {
+    loadAllVendorItems();
+  }, [loadAllVendorItems]);
 
   const load = useCallback(() => {
     if (!vendorId) {
@@ -81,14 +94,47 @@ export function PriceEntryTab() {
       .filter((i) => i.itemCode === current || (!taken.has(i.itemCode) && !taken.has(noSpace(i.itemName))))
       .map((i) => ({ value: i.itemCode, label: i.itemName }));
 
+  // 계열 기본값 — ① 다른 업체가 같은 품목에 쓴 계열(가장 많이 쓴 것), ② 없으면 품목 마스터 분류.
+  // 품목 마스터는 「미분류」가 많고 이름도 매각처 계열(고철 · 알루미늄 · 스텐)과 달라 ①을 먼저 본다.
+  // 엑셀로 들어온 업체 품목은 품목코드가 없을 수 있어 품목명으로도 맞춘다.
+  const defaultSeries = (itemCode: string) => {
+    const item = items.find((i) => i.itemCode === itemCode);
+    const name = item ? noSpace(item.itemName) : '';
+    const count = new Map<string, number>();
+    for (const v of allVendorItems) {
+      const s = (v.series ?? '').trim();
+      if (!s) continue;
+      if (v.itemCode === itemCode || (name && noSpace(v.vendorItemName) === name)) count.set(s, (count.get(s) ?? 0) + 1);
+    }
+    const used = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (used) return used;
+    const category = item?.category ?? '';
+    return category === '미분류' ? '' : category;
+  };
+  // 고를 수 있는 계열 — 이 업체에서 쓰는 이름을 앞에, 다른 업체에서 쓰는 이름을 뒤에 둔다.
+  // 같은 이름을 고르게 해야 매각처 공지가 계열 단위로 한 번에 반영된다.
+  const seriesOptions = [
+    ...new Set(
+      [
+        ...rows.map((r) => r.series ?? ''),
+        ...newRows.map((n) => n.series),
+        ...allVendorItems.map((v) => v.series ?? ''),
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+
   const blankNew = (): NewRow => ({
     key: `${Date.now()}-${Math.random()}`,
     itemCode: '',
+    series: '',
     price: '',
     priceType: defaultType,
     isFree: false,
     memo: '',
   });
+  const newRowFor = (itemCode: string): NewRow => ({ ...blankNew(), itemCode, series: defaultSeries(itemCode) });
   const setNew = (key: string, patch: Partial<NewRow>) =>
     setNewRows((list) => list.map((n) => (n.key === key ? { ...n, ...patch } : n)));
 
@@ -105,6 +151,7 @@ export function PriceEntryTab() {
           vendorItemName: item?.itemName ?? n.itemCode,
           repItemName: item?.itemName ?? n.itemCode,
           itemCode: n.itemCode,
+          series: n.series.trim() || null,
         });
         created.push({ vendorItemId: vi.id, d: n });
       }
@@ -133,6 +180,8 @@ export function PriceEntryTab() {
       // 중간에 멈춰도 이미 만든 품목은 남는다 — 화면을 다시 읽어 지금 상태를 보여 준다.
       load();
     } finally {
+      // 새로 만든 품목의 계열도 다음 기본값 · 제안 목록에 들어가게 다시 읽는다.
+      loadAllVendorItems();
       setBusy(false);
     }
   };
@@ -164,7 +213,7 @@ export function PriceEntryTab() {
       if (itemCode) {
         const at = added.findIndex((n) => n.itemCode === itemCode);
         if (at >= 0) added[at] = { ...added[at], price };
-        else added.push({ ...blankNew(), itemCode, price, memo: '엑셀 붙여넣기' });
+        else added.push({ ...newRowFor(itemCode), price, memo: '엑셀 붙여넣기' });
         hit += 1;
         continue;
       }
@@ -349,7 +398,17 @@ export function PriceEntryTab() {
                     </span>
                   </div>
                 </td>
-                <td className={tdCls}>-</td>
+                <td className={tdCls}>
+                  {/* 표 틀이 넘치는 부분을 잘라 내므로 펼침 목록 대신 브라우저 제안 목록(datalist)을 쓴다. */}
+                  <input
+                    value={n.series}
+                    onChange={(e) => setNew(n.key, { series: e.target.value })}
+                    list="price-entry-series"
+                    placeholder="계열"
+                    className={`${inputCls} h-[32px] w-[110px] text-[12.5px]`}
+                    aria-label="새 품목 계열"
+                  />
+                </td>
                 <td className={tdNumCls}>-</td>
                 <td className={tdCls}>
                   <Badge tone="amber">새 품목</Badge>
@@ -401,6 +460,11 @@ export function PriceEntryTab() {
             )}
           </tbody>
         </table>
+        <datalist id="price-entry-series">
+          {seriesOptions.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
       </div>
 
       {/* 품목 고르기는 표 밖에 둔다 — 표 틀이 넘치는 부분을 잘라 내어, 표 안에 두면
@@ -415,7 +479,7 @@ export function PriceEntryTab() {
               options={itemOptions('')}
               value=""
               onChange={(v) => {
-                if (v) setNewRows((list) => [...list, { ...blankNew(), itemCode: v }]);
+                if (v) setNewRows((list) => [...list, newRowFor(v)]);
               }}
               placeholder="품목 고르기"
               ariaLabel="추가할 품목"
