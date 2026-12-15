@@ -146,7 +146,10 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
             <label>
               <span className="mb-1 block text-[12px] font-semibold text-text-sub">업체</span>
               <SearchSelect
-                options={vendors.map((v) => ({ value: v.id, label: v.name }))}
+                options={vendors
+                  .map((v) => ({ value: v.id, label: v.name }))
+                  // 가나다순 — 업체가 많아도 이름으로 찾기 쉽게(고객 의견 2026-12-15).
+                  .sort((a, b) => a.label.localeCompare(b.label, 'ko'))}
                 value={vendorId}
                 onChange={setVendorId}
                 ariaLabel="업체"
