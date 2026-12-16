@@ -9,12 +9,14 @@ const router = Router();
 // 「사용권한 체크목록」 본표를 담아 두고 화면에서 고친다. 규칙이 바뀔 때마다 배포하지 않기 위해서다.
 // 표가 비어 있으면 지금과 똑같이 동작한다 — 값이 없다고 화면이 막히면 안 된다.
 
-export const ROLE_KEYS = ['admin', 'operator', 'staff', 'viewer', 'field'];
+// 사용권한 체크목록 회신(2026-12-16): 「조회 전용」은 「임원」으로 부르고, 크로스 공유 대상인 「협력사」를 더한다.
+export const ROLE_KEYS = ['admin', 'operator', 'staff', 'viewer', 'partner', 'field'];
 export const ROLE_LABEL = {
   admin: '시스템 관리자',
   operator: '시스템 운영자',
   staff: '직원',
-  viewer: '조회 전용',
+  viewer: '임원',
+  partner: '협력사',
   field: '현장 인력',
 };
 

@@ -141,7 +141,8 @@ export function UserApprovalPage({ embedded = false }: { embedded?: boolean }) {
                     <option value="admin">시스템 관리자</option>
                     <option value="operator">시스템 운영자</option>
                     <option value="staff">직원</option>
-                    <option value="viewer">조회 전용</option>
+                    <option value="viewer">임원</option>
+                    <option value="partner">협력사</option>
                     <option value="field">현장 인력</option>
                   </select>
                 </td>

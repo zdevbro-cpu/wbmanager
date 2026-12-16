@@ -202,7 +202,7 @@ router.patch('/users/:id/role', requireAuth, requireAdmin, async (req, res) => {
   const { role, roleKey } = req.body;
 
   // 다섯 계층 (리뷰회의 1-7). 기존 role(admin/worker)은 관리자 판정에 쓰이므로 함께 맞춰 둔다.
-  const ROLE_KEYS = ['admin', 'operator', 'staff', 'viewer', 'field'];
+  const ROLE_KEYS = ['admin', 'operator', 'staff', 'viewer', 'partner', 'field'];
   if (roleKey !== undefined) {
     if (!ROLE_KEYS.includes(roleKey)) {
       return res.status(400).json({ error: `계층은 ${ROLE_KEYS.join(' · ')} 중 하나여야 합니다.` });
