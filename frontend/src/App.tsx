@@ -28,6 +28,15 @@ import { InventoryPage } from './pages/InventoryPage';
 import { PnlPage } from './pages/PnlPage';
 import { WasteManagementPage } from './pages/WasteManagementPage';
 import { AdminAlertsPage } from './pages/AdminAlertsPage';
+import { usePermissions } from './hooks/usePermissions';
+
+// 휴대폰 첫 화면 — 출퇴근을 찍는 사람(현장 인력 등)만 출퇴근으로 연다.
+// 출퇴근 권한이 없는 계층(협력사 = 모기업 경영진)은 장비 조회로 보낸다(사용권한 체크목록 회신 2026-12-16).
+function MobileEntry() {
+  const { loaded, can } = usePermissions();
+  if (!loaded) return null;
+  return can('mobile.attend', 'r') ? <MobileAttendPage /> : <Navigate to="/mobile/assets" replace />;
+}
 
 function Gate() {
   const { firebaseUser, appUser, loading } = useAuth();
@@ -47,7 +56,7 @@ function Gate() {
       <Route path="/" element={onPhone() ? <Navigate to="/mobile" replace /> : <EntryPage />} />
       {/* 현장에서 휴대폰으로 쓰는 화면 — 사이드바 없이 한 화면만 쓴다. */}
       {/* 현장에서 여는 첫 화면은 출퇴근이다. 계근 등록은 관리자만 들어간다. */}
-      <Route path="/mobile" element={<MobileAttendPage />} />
+      <Route path="/mobile" element={<MobileEntry />} />
       {/* 현장에서 장비를 찾아보는 화면 — 보기만 한다(회의 2026-10-14 5-6 · 5-7). */}
       <Route path="/mobile/assets" element={<MobileAssetPage />} />
       {/* 사무실 출퇴근 단말 — 사이드바 없이 전체화면으로 종일 띄워 둔다. */}
