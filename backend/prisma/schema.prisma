@@ -1160,6 +1160,9 @@ model DocumentVersion {
   changeNote     String?  @map("change_note")
   uploadedBy     String?  @map("uploaded_by")
   createdAt      DateTime @default(now()) @map("created_at")
+  // 이전 버전 삭제는 목록에서만 숨긴다(리뷰 12/17 #13). 기록과 드라이브 파일은 남아 되살릴 수 있다.
+  deletedAt      DateTime? @map("deleted_at")
+  deletedBy      String?   @map("deleted_by")
 
   @@unique([documentId, versionNo])
   @@map("document_version")

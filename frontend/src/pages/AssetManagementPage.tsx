@@ -59,6 +59,9 @@ const STATUS_TONE: Record<string, BadgeTone> = {
 };
 
 const show = (v?: string | number | null) => (v == null || v === '' ? '-' : String(v));
+// 정비 중인 자산은 현재위치 대신 「정비 중」으로 보인다(리뷰 12/17 #16). 적어 둔 위치는 괄호로 함께 둔다.
+const whereNow = (a: { status?: string | null; location?: string | null }) =>
+  a.status === '정비중' ? (a.location ? `정비 중 (${a.location})` : '정비 중') : show(a.location);
 const date = (v?: string | null) => (v ? v.slice(0, 10) : '-');
 
 function daysLeft(due?: string | null) {
@@ -191,7 +194,7 @@ export function AssetManagementPage() {
               { header: '차량번호/제조번호', value: (a) => a.vehicle?.plateNo ?? a.serialNo, width: 16 },
               { header: '소속', value: (a) => a.ownerDept, width: 12 },
               { header: '관리자', value: (a) => a.manager?.name, width: 10 },
-              { header: '현재위치', value: (a) => a.location, width: 16 },
+              { header: '현재위치', value: (a) => (a.status === '정비중' ? whereNow(a) : a.location), width: 16 },
               {
                 header: '사용 가능 장비',
                 value: (a) => (a.fitsOn ?? []).map((f) => f.equipmentAsset?.name).filter(Boolean).join(', '),
@@ -335,7 +338,7 @@ export function AssetManagementPage() {
                   <td className={`${tdCls} whitespace-nowrap`}>{show(a.vehicle?.plateNo ?? a.serialNo)}</td>
                   <td className={`${tdCls} whitespace-nowrap`}>{show(a.ownerDept)}</td>
                   <td className={`${tdCls} whitespace-nowrap`}>{show(a.manager?.name)}</td>
-                  <td className={tdCls}>{show(a.location)}</td>
+                  <td className={tdCls}>{whereNow(a)}</td>
                   <td className={tdCls}>
                     {(a.fitsOn ?? []).length === 0
                       ? '-'
@@ -1041,7 +1044,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
 
                 { label: '소속', value: show(asset.ownerDept) },
                 { label: '관리자', value: show(asset.manager?.name) },
-                { label: '현재위치', value: show(asset.location) },
+                { label: '현재위치', value: whereNow(asset) },
                 { label: '취득일', value: date(asset.acquiredAt) },
                 { label: '취득가액', value: formatNumber(asset.acquireCost) },
                 { label: '내용연수(개월)', value: show(asset.usefulLifeMonth) },

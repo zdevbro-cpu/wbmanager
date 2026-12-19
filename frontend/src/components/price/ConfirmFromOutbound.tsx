@@ -73,6 +73,8 @@ export function ConfirmFromOutbound() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [showDropped, setShowDropped] = useState(false);
+  // 이미 같은 값으로 반영된 줄은 기본으로 숨긴다(리뷰 12/17 #12). 눌러서 펼쳐 볼 수 있다.
+  const [showSame, setShowSame] = useState(false);
   // 「출고 N건」을 눌러 펼친 줄.
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggleOpen = (key: string) =>
@@ -101,6 +103,7 @@ export function ConfirmFromOutbound() {
 
   const picked = (data?.rows ?? []).filter((r) => !off.has(r.key));
   const countOf = (st: Status) => (data?.rows ?? []).filter((r) => r.status === st).length;
+  const visibleRows = (data?.rows ?? []).filter((r) => showSame || r.status !== 'same');
 
   const apply = async () => {
     if (picked.length === 0) return;
@@ -144,7 +147,13 @@ export function ConfirmFromOutbound() {
         </span>
         {data && data.rows.some((r) => r.status) && (
           <span className="w-full text-[12.5px] text-text-sub">
-            이미 반영 {countOf('same')}건 · 새로 추가 {countOf('new')}건 · 값 바뀜 {countOf('changed')}건 · 업체 품목 새로 생김{' '}
+            이미 반영 {countOf('same')}건
+            {countOf('same') > 0 && (
+              <button type="button" onClick={() => setShowSame((v) => !v)} className="ml-1 font-semibold text-primary">
+                {showSame ? '숨기기' : '보기'}
+              </button>
+            )}{' '}
+            · 새로 추가 {countOf('new')}건 · 값 바뀜 {countOf('changed')}건 · 업체 품목 새로 생김{' '}
             {countOf('newItem')}건
           </span>
         )}
@@ -169,7 +178,7 @@ export function ConfirmFromOutbound() {
             </tr>
           </thead>
           <tbody>
-            {(data?.rows ?? []).map((r) => (
+            {visibleRows.map((r) => (
               <Fragment key={r.key}>
               <tr className={trCls}>
                 <td className={tdCls}>
@@ -268,7 +277,7 @@ export function ConfirmFromOutbound() {
               )}
               </Fragment>
             ))}
-            {(data?.rows ?? []).length === 0 && (
+            {visibleRows.length === 0 && (
               <tr>
                 <td colSpan={7} className="py-10 text-center text-[13px] text-text-faint">
                   올릴 것이 없습니다. 출고를 적고 입금까지 받은 건만 여기 나옵니다.

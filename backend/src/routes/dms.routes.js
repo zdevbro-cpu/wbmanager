@@ -268,6 +268,7 @@ function fileKindFilter(kind) {
   return {
     versions: {
       some: {
+        deletedAt: null,
         OR: [
           ...spec.ext.map((e) => ({ fileName: { endsWith: e, mode: 'insensitive' } })),
           ...spec.mime.map((m) => ({ mimeType: { contains: m, mode: 'insensitive' } })),
@@ -330,7 +331,7 @@ router.get('/documents', async (req, res) => {
               { title: { contains: q, mode: 'insensitive' } },
               { docNo: { contains: q, mode: 'insensitive' } },
               { description: { contains: q, mode: 'insensitive' } },
-              { versions: { some: { fileName: { contains: q, mode: 'insensitive' } } } },
+              { versions: { some: { deletedAt: null, fileName: { contains: q, mode: 'insensitive' } } } },
             ],
           }
         : {}),
@@ -347,7 +348,7 @@ router.get('/documents', async (req, res) => {
     },
     include: {
       type: true,
-      versions: { orderBy: { versionNo: 'desc' } },
+      versions: { where: { deletedAt: null }, orderBy: { versionNo: 'desc' } },
       links: true,
       attachments: true,
       // 내가 별을 눌러 둔 문서인지만 알면 된다.
@@ -514,12 +515,13 @@ router.post('/documents/:id/versions', upload.single('file'), async (req, res) =
 
   const doc = await prisma.document.findUnique({
     where: { id: req.params.id },
-    include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } },
+    include: { versions: { orderBy: { versionNo: 'desc' } } },
   });
   if (!doc || doc.deletedAt) return res.status(404).json({ error: '문서를 찾을 수 없습니다.' });
 
   const checksum = sha256(req.file.buffer);
-  if (doc.versions[0]?.checksumSha256 === checksum) {
+  const latestShown = doc.versions.find((v) => !v.deletedAt);
+  if (latestShown?.checksumSha256 === checksum) {
     return res.status(409).json({ error: '직전 버전과 같은 파일입니다. 새 버전을 만들지 않았습니다.' });
   }
 
@@ -556,11 +558,63 @@ router.post('/documents/:id/versions', upload.single('file'), async (req, res) =
   res.status(201).json({ ...version, byteSize: Number(version.byteSize) });
 });
 
+// 이전 버전 숨기기 — 목록에서만 빼고 기록과 드라이브 파일은 남긴다(리뷰 12/17 #13).
+// 누가 할 수 있는지는 이 함수 한 곳에서만 정한다. 지금은 관리자만(추후 바뀔 수 있음).
+const canHideVersion = (req) => req.appUser?.role === 'admin';
+
+router.delete('/documents/:id/versions/:versionId', async (req, res) => {
+  if (!canHideVersion(req)) return res.status(403).json({ error: '버전 삭제는 관리자만 할 수 있습니다.' });
+  const doc = await prisma.document.findUnique({
+    where: { id: req.params.id },
+    include: { versions: { where: { deletedAt: null }, orderBy: { versionNo: 'desc' } } },
+  });
+  if (!doc || doc.deletedAt) return res.status(404).json({ error: '문서를 찾을 수 없습니다.' });
+  const target = doc.versions.find((v) => v.id === req.params.versionId);
+  if (!target) return res.status(404).json({ error: '버전을 찾을 수 없습니다.' });
+  if (doc.versions.length <= 1) {
+    return res.status(409).json({ error: '남은 버전이 하나뿐이라 지울 수 없습니다. 문서 자체를 지워 주세요.' });
+  }
+  const nextCurrent = doc.versions.find((v) => v.id !== target.id);
+  await prisma.$transaction([
+    prisma.documentVersion.update({
+      where: { id: target.id },
+      data: { deletedAt: new Date(), deletedBy: req.appUser?.id ?? null },
+    }),
+    ...(doc.currentVersionId === target.id || !doc.currentVersionId
+      ? [prisma.document.update({ where: { id: doc.id }, data: { currentVersionId: nextCurrent.id } })]
+      : []),
+  ]);
+  recordDocAudit(req, {
+    documentId: doc.id,
+    action: 'doc_version_hide',
+    detail: `v${target.versionNo} ${target.fileName ?? ''}`.trim(),
+  });
+  res.json({ ok: true, currentVersionNo: nextCurrent.versionNo });
+});
+
+// 숨긴 버전 되살리기 — 숨기기와 같은 사람만 한다.
+router.post('/documents/:id/versions/:versionId/restore', async (req, res) => {
+  if (!canHideVersion(req)) return res.status(403).json({ error: '버전 되살리기는 관리자만 할 수 있습니다.' });
+  const v = await prisma.documentVersion.findFirst({
+    where: { id: req.params.versionId, documentId: req.params.id, NOT: { deletedAt: null } },
+  });
+  if (!v) return res.status(404).json({ error: '숨긴 버전을 찾을 수 없습니다.' });
+  await prisma.documentVersion.update({ where: { id: v.id }, data: { deletedAt: null, deletedBy: null } });
+  // 되살린 버전이 보이는 것 중 가장 새것이면 현재 버전으로 돌린다.
+  const top = await prisma.documentVersion.findFirst({
+    where: { documentId: v.documentId, deletedAt: null },
+    orderBy: { versionNo: 'desc' },
+  });
+  if (top) await prisma.document.update({ where: { id: v.documentId }, data: { currentVersionId: top.id } });
+  recordDocAudit(req, { documentId: v.documentId, action: 'doc_version_restore', detail: `v${v.versionNo}` });
+  res.json({ ok: true });
+});
+
 // 열람·다운로드 — 드라이브 링크를 노출하지 않고 앱이 중계한다(설계 1장 원칙 2).
 router.get('/documents/:id/content', async (req, res) => {
   const doc = await prisma.document.findUnique({
     where: { id: req.params.id },
-    include: { versions: { orderBy: { versionNo: 'desc' } } },
+    include: { versions: { where: { deletedAt: null }, orderBy: { versionNo: 'desc' } } },
   });
   if (!doc || doc.deletedAt) return res.status(404).json({ error: '문서를 찾을 수 없습니다.' });
 
@@ -611,7 +665,7 @@ router.get('/documents/:id/attachments/:attachmentId/content', async (req, res) 
 router.get('/entities/:type/:id/documents', async (req, res) => {
   const links = await prisma.documentLink.findMany({
     where: { entityType: req.params.type, entityId: req.params.id },
-    include: { document: { include: { type: true, versions: { orderBy: { versionNo: 'desc' } } } } },
+    include: { document: { include: { type: true, versions: { where: { deletedAt: null }, orderBy: { versionNo: 'desc' } } } } },
     orderBy: { createdAt: 'desc' },
   });
   res.json(
@@ -772,7 +826,7 @@ async function readSource(entityType, entityId) {
 router.get('/documents/:id', async (req, res) => {
   const doc = await prisma.document.findUnique({
     where: { id: req.params.id },
-    include: { type: true, versions: { orderBy: { versionNo: 'desc' } }, links: true, attachments: true },
+    include: { type: true, versions: { where: { deletedAt: null }, orderBy: { versionNo: 'desc' } }, links: true, attachments: true },
   });
   if (!doc || doc.deletedAt) return res.status(404).json({ error: '문서를 찾을 수 없습니다.' });
 

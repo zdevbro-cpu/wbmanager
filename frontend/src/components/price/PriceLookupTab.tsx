@@ -15,6 +15,7 @@ const PERIODS = [
   { key: '1m', label: '1개월', days: 31 },
   { key: '3m', label: '3개월', days: 92 },
   { key: '6m', label: '6개월', days: 183 },
+  { key: '1y', label: '1년', days: 366 },
   { key: 'all', label: '전체', days: 0 },
 ] as const;
 
@@ -31,7 +32,7 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
   const [history, setHistory] = useState<PriceHistoryRow[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [showAll, setShowAll] = useState(false);
-  const [period, setPeriod] = useState<(typeof PERIODS)[number]['key']>('all');
+  const [period, setPeriod] = useState<(typeof PERIODS)[number]['key']>('1y');
   const [title, setTitle] = useState('');
   // 이력 한 줄 고치기 — 잘못 적은 단가·구분·비고를 그 자리에서 고치고 지운다.
   const [editId, setEditId] = useState('');
@@ -158,12 +159,18 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
     }
   };
 
-  const points = useMemo(() => {
-    if (!summary) return [];
+  // 기간 안의 기록과, 기간이 시작될 때 이어지고 있던 단가(기간 앞 마지막 기록)를 함께 넘긴다.
+  const { points, rangeFrom, carryIn } = useMemo(() => {
+    if (!summary) return { points: [], rangeFrom: null as string | null, carryIn: null as number | null };
     const days = PERIODS.find((p) => p.key === period)?.days ?? 0;
-    if (!days) return summary.series;
+    if (!days) return { points: summary.series, rangeFrom: null, carryIn: null };
     const from = new Date(new Date(asOf).getTime() - days * 86400000).toISOString().slice(0, 10);
-    return summary.series.filter((p) => p.date >= from);
+    const before = summary.series.filter((p) => p.date < from);
+    return {
+      points: summary.series.filter((p) => p.date >= from),
+      rangeFrom: from,
+      carryIn: before.length ? before[before.length - 1].price : null,
+    };
   }, [summary, period, asOf]);
 
   return (
@@ -263,7 +270,7 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
                     </span>
                   </div>
                 </div>
-                <TrendChart points={points} />
+                <TrendChart points={points} rangeFrom={rangeFrom} rangeTo={asOf} carryIn={carryIn} />
               </div>
 
               <div className={`${cardCls} mt-3 p-3.5`}>
@@ -430,28 +437,55 @@ function Stat({
 }
 
 // 추이 — 가벼운 선 그래프. 실제는 채운 점, 참고는 빈 점으로 그려 근거를 구분한다.
-function TrendChart({ points }: { points: { date: string; price: number; priceType: string }[] }) {
+// 가로축은 날짜 비례다. 거래가 없는 날은 마지막 단가가 이어진 것으로 보고 평평하게 이어 그린다(리뷰 12/17 #8).
+function TrendChart({
+  points,
+  rangeFrom,
+  rangeTo,
+  carryIn,
+}: {
+  points: { date: string; price: number; priceType: string }[];
+  rangeFrom: string | null;
+  rangeTo: string;
+  carryIn: number | null;
+}) {
   const W = 880;
   const H = 232;
   const padL = 58;
   const padR = 42;
   const padT = 14;
   const padB = 46;
-  if (points.length < 2) {
+  if (points.length === 0 || (points.length < 2 && carryIn == null)) {
     return <div className="py-12 text-center text-[13px] text-text-faint">그릴 만한 기록이 아직 적습니다.</div>;
   }
-  const values = points.map((p) => p.price);
+  const dayMs = (d: string) => new Date(`${d}T00:00:00Z`).getTime();
+  const start = rangeFrom && carryIn != null ? rangeFrom : points[0].date;
+  const end = rangeTo > points[points.length - 1].date ? rangeTo : points[points.length - 1].date;
+  const t0 = dayMs(start);
+  const t1 = Math.max(dayMs(end), t0 + 86400000);
+  const values = points.map((p) => p.price).concat(carryIn != null ? [carryIn] : []);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || Math.max(max * 0.1, 10);
   const lo = min - span * 0.2;
   const hi = max + span * 0.2;
-  const x = (i: number) => padL + (i * (W - padL - padR)) / (points.length - 1);
+  const x = (d: string) => padL + ((dayMs(d) - t0) * (W - padL - padR)) / (t1 - t0);
   const y = (v: number) => padT + ((hi - v) * (H - padT - padB)) / (hi - lo);
-  const line = points.map((p, i) => `${x(i)},${y(p.price)}`).join(' ');
+  // 계단식: 다음 기록 전까지는 앞 단가가 그대로 이어진다. 마지막 단가는 기준일까지 이어 그린다.
+  const steps: string[] = [];
+  let prev: number | null = carryIn;
+  if (carryIn != null) steps.push(`${x(start)},${y(carryIn)}`);
+  for (const p of points) {
+    if (prev != null) steps.push(`${x(p.date)},${y(prev)}`);
+    steps.push(`${x(p.date)},${y(p.price)}`);
+    prev = p.price;
+  }
+  steps.push(`${x(end)},${y(points[points.length - 1].price)}`);
+  const line = steps.join(' ');
   const ticks = [0, 1, 2, 3].map((k) => lo + ((hi - lo) * k) / 3);
-  // 점이 많으면 날짜를 모두 적을 수 없다. 대여섯 개만 골라 적는다.
-  const step = Math.ceil(points.length / 6);
+  // 날짜는 기간을 고르게 나눠 여섯 군데만 적는다. 1년이 넘으면 연·월로 적는다.
+  const longRange = t1 - t0 > 366 * 86400000;
+  const dateTicks = [0, 1, 2, 3, 4, 5].map((k) => new Date(t0 + ((t1 - t0) * k) / 5).toISOString().slice(0, 10));
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="block h-[232px] w-full" role="img" aria-label="단가 추이">
@@ -465,21 +499,27 @@ function TrendChart({ points }: { points: { date: string; price: number; priceTy
       ))}
       <polyline points={line} fill="none" stroke="var(--color-accent)" strokeWidth="2" strokeLinejoin="round" />
       {points.map((p, i) => (
-        <g key={`${p.date}-${i}`}>
-          <circle
-            cx={x(i)}
-            cy={y(p.price)}
-            r="4"
-            fill={p.priceType === '실제' ? 'var(--color-accent)' : 'var(--color-card)'}
-            stroke="var(--color-accent)"
-            strokeWidth="2"
-          />
-          {(i % step === 0 || i === points.length - 1) && (
-            <text x={x(i)} y={H - 18} textAnchor="middle" fontSize="10.5" fill="var(--color-text-faint)">
-              {p.date.slice(5)}
-            </text>
-          )}
-        </g>
+        <circle
+          key={`${p.date}-${i}`}
+          cx={x(p.date)}
+          cy={y(p.price)}
+          r="4"
+          fill={p.priceType === '실제' ? 'var(--color-accent)' : 'var(--color-card)'}
+          stroke="var(--color-accent)"
+          strokeWidth="2"
+        />
+      ))}
+      {dateTicks.map((d, i) => (
+        <text
+          key={`${d}-${i}`}
+          x={x(d)}
+          y={H - 18}
+          textAnchor={i === 0 ? 'start' : i === dateTicks.length - 1 ? 'end' : 'middle'}
+          fontSize="10.5"
+          fill="var(--color-text-faint)"
+        >
+          {longRange ? d.slice(2, 7) : d.slice(5)}
+        </text>
       ))}
       <text
         x={W - padR}

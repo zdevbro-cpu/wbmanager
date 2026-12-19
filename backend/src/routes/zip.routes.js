@@ -52,7 +52,7 @@ async function collectProject(projectId, { from, to }) {
     },
     include: {
       type: { select: { code: true, name: true } },
-      versions: { orderBy: { versionNo: 'desc' }, take: 1 },
+      versions: { where: { deletedAt: null }, orderBy: { versionNo: 'desc' }, take: 1 },
     },
   });
   for (const d of docs) {
