@@ -330,6 +330,8 @@ model Inbound {
   transportCost Decimal?     @map("transport_cost") @db.Decimal(14, 2)
   // 세금계산서와 맞추려 공급가액과 따로 적는다(요청 2026-11-13).
   transportTax  Decimal?     @map("transport_tax") @db.Decimal(14, 2)
+  // 계량증명서 한 장을 여러 프로젝트로 나눠 넣은 건끼리 같은 값을 갖는다(리뷰회의 12/17 #2).
+  splitGroupId  String?      @map("split_group_id")
 
   @@map("inbound")
 }

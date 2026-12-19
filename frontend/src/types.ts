@@ -92,6 +92,8 @@ export interface Project {
 export interface Inbound {
   /** 모바일에서 올려 사무실 확인을 기다리는 건 */
   isDraft?: boolean;
+  /** 계량증명서 한 장을 여러 프로젝트로 나눈 건끼리 같은 값 */
+  splitGroupId?: string | null;
   id: string;
   projectId: string;
   inboundDate: string;

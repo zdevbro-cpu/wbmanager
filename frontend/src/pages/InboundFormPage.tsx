@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Truck, CheckCircle2, AlertTriangle, ScanLine } from 'lucide-react';
+import { Truck, CheckCircle2, AlertTriangle, ScanLine, Split, X } from 'lucide-react';
 import { api, API_BASE_URL } from '../api/client';
 import { registerVehicleAfterSave } from '../lib/vehicleRegister';
 import { auth } from '../lib/firebase';
@@ -89,6 +89,13 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
   const [created, setCreated] = useState<Inbound | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  // 계량증명서 한 장을 여러 프로젝트로 나눠 넣는다(리뷰회의 12/17 #2).
+  // 첫 줄은 위의 「프로젝트」를 따르고, kg 으로 나누면 마지막 줄은 남은 양이 자동으로 들어간다.
+  const [splitOn, setSplitOn] = useState(false);
+  const [splitMode, setSplitMode] = useState<'kg' | 'pct'>('pct');
+  const [splitFirst, setSplitFirst] = useState('');
+  const [splitRows, setSplitRows] = useState<{ projectId: string; value: string }[]>([]);
+  const [splitDone, setSplitDone] = useState(0);
 
   const reset = () => {
     setProjectId('');
@@ -110,6 +117,10 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
     setOcrNote('');
     setCreated(null);
     setError('');
+    setSplitOn(false);
+    setSplitFirst('');
+    setSplitRows([]);
+    setSplitDone(0);
   };
 
   // 입고량 = 총중량 - 공차중량 - 감량 (원본 엑셀 / ecount 구매입력 기준)
@@ -125,6 +136,32 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
   const stockWeightValue = stockWeight === '' ? netWeightRaw : stockWeight;
   const stockMismatch =
     netWeightNum !== null && stockWeight !== '' && Number(stockWeight) !== netWeightNum;
+
+  // 분배 — 줄마다 kg 을 정한다. % 는 입고량에 곱하고, 끝수와 남은 양은 마지막 줄이 받는다.
+  const splitWhole = netWeightNum !== null && Number.isInteger(netWeightNum);
+  const roundKg = (v: number) => (splitWhole ? Math.round(v) : Math.round(v * 1000) / 1000);
+  const splitLines = [{ projectId, value: splitFirst }, ...splitRows];
+  const splitKg: number[] = (() => {
+    if (netWeightNum === null || splitLines.length < 2) return [];
+    const head = splitLines.slice(0, -1).map((r) =>
+      splitMode === 'pct' ? roundKg((netWeightNum * Number(r.value || 0)) / 100) : Number(r.value || 0),
+    );
+    return [...head, roundKg(netWeightNum - head.reduce((a, b) => a + b, 0))];
+  })();
+  const pctSum = splitLines.slice(0, -1).reduce((a, r) => a + Number(r.value || 0), 0);
+  const splitProblem = !splitOn
+    ? ''
+    : netWeightNum === null || netWeightNum <= 0
+      ? '총중량과 공차중량을 먼저 적으세요.'
+      : splitLines.some((r) => !r.projectId)
+        ? '나눌 프로젝트를 모두 고르세요.'
+        : new Set(splitLines.map((r) => r.projectId)).size !== splitLines.length
+          ? '같은 프로젝트가 두 번 들어 있습니다.'
+          : splitKg.some((w) => !(w > 0))
+            ? splitMode === 'pct'
+              ? `비율의 합이 100% 가 되게 정하세요. 지금 마지막 줄까지 ${pctSum}% 를 썼습니다.`
+              : '줄마다 0보다 큰 양이 되게 정하세요.'
+            : '';
 
   // 계량증명서를 올리면 OCR로 계근 항목을 읽어 빈 칸만 채운다.
   // 이미 입력한 값은 덮어쓰지 않고, 인식 결과는 아래에 그대로 표시해 손으로 고칠 수 있게 한다.
@@ -179,6 +216,10 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (splitOn && splitProblem) {
+      setError(splitProblem);
+      return;
+    }
     setSubmitting(true);
     try {
       const payload = {
@@ -200,6 +241,30 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
         stockWeight: stockWeight ? Number(stockWeight) : undefined,
         memo: memo || undefined,
       };
+      if (!isEdit && splitOn) {
+        const shares = splitLines.map((r, i) => ({ projectId: r.projectId, netWeight: splitKg[i] }));
+        const { rows } = await api.post<{ splitGroupId: string; rows: Inbound[] }>('/api/inbounds/split', {
+          ...payload,
+          shares,
+        });
+        await registerVehicleAfterSave(vehicleNo, vehicleType);
+        // 같은 증명서를 나눈 기록마다 서류를 붙인다.
+        for (const row of rows) {
+          await uploadStagedFiles(
+            [
+              { fileType: '계량증명서', files: certFiles },
+              { fileType: '참고서류', files: refFiles },
+            ],
+            'inbound',
+            row.id,
+          );
+        }
+        setCertFiles([]);
+        setRefFiles([]);
+        setSplitDone(rows.length);
+        onCreated?.();
+        return;
+      }
       const inbound = isEdit
         ? await api.patch<Inbound>(`/api/inbounds/${record.id}`, payload)
         : await api.post<Inbound>('/api/inbounds', payload);
@@ -394,9 +459,137 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
           </div>
         )}
 
+        {!isEdit && splitOn && (
+          <div className="rounded-[10px] border border-border bg-input p-3">
+            <div className="mb-2 flex items-center gap-2">
+              <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-primary">
+                <Split size={14} /> 프로젝트별 분배
+              </p>
+              <select
+                value={splitMode}
+                onChange={(e) => {
+                  setSplitMode(e.target.value as 'kg' | 'pct');
+                  setSplitRows((rs) => rs.map((r) => ({ ...r, value: '' })));
+                  setSplitFirst('');
+                }}
+                className={`${inputCls} w-auto`}
+              >
+                <option value="pct">% (10% 단위)</option>
+                <option value="kg">kg</option>
+              </select>
+              <span className="ml-auto text-[12px] text-text-sub">입고량 {netWeight || '-'} kg</span>
+            </div>
+            <table className="w-full text-[12.5px]">
+              <tbody>
+                {splitLines.map((r, i) => {
+                  const last = i === splitLines.length - 1;
+                  return (
+                    <tr key={i} className="border-b border-border">
+                      <td className="py-1.5 pr-2">
+                        {i === 0 ? (
+                          <span className="text-text-strong">
+                            {projects.find((p) => p.id === projectId)?.roundName ?? '위에서 프로젝트를 고르세요'}
+                          </span>
+                        ) : (
+                          <select
+                            value={r.projectId}
+                            onChange={(e) =>
+                              setSplitRows((rs) => rs.map((x, k) => (k === i - 1 ? { ...x, projectId: e.target.value } : x)))
+                            }
+                            className={inputCls}
+                          >
+                            <option value="">선택</option>
+                            {projects.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.roundName}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td className="w-[140px] py-1.5 pr-2">
+                        {last ? (
+                          <span className="text-text-sub">남은 양</span>
+                        ) : splitMode === 'pct' ? (
+                          <select
+                            value={i === 0 ? splitFirst : r.value}
+                            onChange={(e) =>
+                              i === 0
+                                ? setSplitFirst(e.target.value)
+                                : setSplitRows((rs) => rs.map((x, k) => (k === i - 1 ? { ...x, value: e.target.value } : x)))
+                            }
+                            className={inputCls}
+                          >
+                            <option value="">%</option>
+                            {[10, 20, 30, 40, 50, 60, 70, 80, 90].map((v) => (
+                              <option key={v} value={v}>
+                                {v}%
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <NumberInput
+                            value={i === 0 ? splitFirst : r.value}
+                            onChange={(v) =>
+                              i === 0
+                                ? setSplitFirst(v)
+                                : setSplitRows((rs) => rs.map((x, k) => (k === i - 1 ? { ...x, value: v } : x)))
+                            }
+                            decimals={3}
+                          />
+                        )}
+                      </td>
+                      <td className="w-[120px] py-1.5 text-right font-semibold text-text-strong">
+                        {splitKg[i] != null ? `${formatNumber(splitKg[i])} kg` : '-'}
+                      </td>
+                      <td className="w-[32px] py-1.5 text-right">
+                        {i > 0 && splitLines.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => setSplitRows((rs) => rs.filter((_, k) => k !== i - 1))}
+                            className="text-text-faint hover:text-danger"
+                            aria-label="이 줄 빼기"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitRows((rs) => [...rs, { projectId: '', value: '' }])}
+                className={outlineBtnCls}
+              >
+                프로젝트 더하기
+              </button>
+              <span className="text-[12px] text-text-faint">
+                총중량·공차·감량·운반비도 같은 비율로 나뉘고, 끝수는 마지막 줄에 붙습니다. 첨부한 서류는 나눈 기록마다 붙습니다.
+              </span>
+            </div>
+            {splitProblem && <p className="mt-2 text-[12.5px] text-warning">{splitProblem}</p>}
+          </div>
+        )}
+
         {error && <p className="text-[13px] text-danger">{error}</p>}
 
         <div className="flex justify-end gap-2 border-t border-border pt-3">
+          {!isEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                setSplitOn((on) => !on);
+                if (splitRows.length === 0) setSplitRows([{ projectId: '', value: '' }]);
+              }}
+              className={`${outlineBtnCls} mr-auto`}
+            >
+              <Split size={14} /> {splitOn ? '분배 취소' : '분배'}
+            </button>
+          )}
           <button type="button" onClick={isEdit ? () => onSaved?.() : reset} className={outlineBtnCls}>
             {isEdit ? '취소' : '초기화'}
           </button>
@@ -405,6 +598,14 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
           </button>
         </div>
       </form>
+
+      {splitDone > 0 && (
+        <div className={`${cardPadCls} mt-4`}>
+          <p className="flex items-center gap-1.5 text-[13px] font-semibold text-success">
+            <CheckCircle2 size={15} /> 분배 {splitDone}건으로 등록했습니다. 서류는 기록마다 붙였습니다.
+          </p>
+        </div>
+      )}
 
       {created && (
         <div className={`${cardPadCls} mt-4`}>

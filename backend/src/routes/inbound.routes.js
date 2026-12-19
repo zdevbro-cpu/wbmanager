@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { randomUUID } from 'crypto';
 import { prisma } from '../lib/prisma.js';
 import { postInboundLedger } from '../lib/ledger.js';
 import { syncTransport } from '../lib/transportSync.js';
@@ -9,7 +10,7 @@ import { rememberDriver } from '../lib/rememberDriver.js';
 const router = Router();
 
 // 폼에서 온 값만 반영한다. 관계·시스템 컬럼은 덮어쓰지 않는다.
-const OMIT = ['id', 'createdAt', 'deletedAt', 'project', 'item', 'buyer', 'attachments'];
+const OMIT = ['id', 'createdAt', 'deletedAt', 'project', 'item', 'buyer', 'attachments', 'splitGroupId'];
 const editable = (body) => Object.fromEntries(Object.entries(body).filter(([k]) => !OMIT.includes(k)));
 
 router.get('/', async (req, res) => {
@@ -101,6 +102,113 @@ router.post('/', async (req, res) => {
   await rememberCodes([['하차지', req.body.unloadingPoint]]);
   await rememberDriver(req.body.driverName, req.body.driverPhone);
   res.status(201).json(inbound);
+});
+
+// 계량증명서 한 장을 여러 프로젝트로 나눠 넣는다(리뷰회의 12/17 #2).
+// 화면이 프로젝트별 입고량(kg)을 정해 보내면, 총중량·공차·감량·재고반영중량·운반비·세액을
+// 같은 비율로 나눠 프로젝트 수만큼 입고 기록을 만든다. 끝수는 마지막 줄에 붙인다.
+// 모두 같은 splitGroupId 를 갖고, 하나라도 실패하면 전부 되돌린다.
+router.post('/split', async (req, res) => {
+  const { shares, ...base } = req.body;
+  const { inboundDate, grossWeight, tareWeight, lossWeight, stockWeight } = base;
+
+  if (!Array.isArray(shares) || shares.length < 2) {
+    return res.status(400).json({ error: '분배할 프로젝트를 두 곳 이상 정하세요.' });
+  }
+  if (!inboundDate || grossWeight == null || tareWeight == null) {
+    return res.status(400).json({ error: 'inboundDate, grossWeight, tareWeight는 필수입니다.' });
+  }
+  if (Number(grossWeight) < 0 || Number(tareWeight) < 0 || Number(lossWeight ?? 0) < 0) {
+    return res.status(400).json({ error: '중량은 0 이상이어야 합니다.' });
+  }
+  if (Number(grossWeight) < Number(tareWeight)) {
+    return res.status(400).json({ error: '만차중량은 공차중량보다 작을 수 없습니다.' });
+  }
+  const net = Number(grossWeight) - Number(tareWeight) - Number(lossWeight ?? 0);
+  if (net <= 0) {
+    return res.status(400).json({ error: '입고량이 0보다 커야 나눌 수 있습니다.' });
+  }
+  const ids = shares.map((x) => x?.projectId);
+  if (ids.some((x) => !x)) return res.status(400).json({ error: '분배할 프로젝트를 모두 고르세요.' });
+  if (new Set(ids).size !== ids.length) return res.status(400).json({ error: '같은 프로젝트가 두 번 들어 있습니다.' });
+  const parts = shares.map((x) => Number(x.netWeight));
+  if (parts.some((w) => !Number.isFinite(w) || w <= 0)) {
+    return res.status(400).json({ error: '프로젝트마다 0보다 큰 양을 정하세요.' });
+  }
+  const partSum = parts.reduce((a, b) => a + b, 0);
+  if (Math.abs(partSum - net) > 0.0005) {
+    return res.status(400).json({ error: `나눈 양의 합(${partSum})이 입고량(${net})과 다릅니다.` });
+  }
+
+  // 정수로 들어온 중량은 정수로 나눈다. 소수가 섞이면 소수 셋째 자리까지.
+  const wholeKg = [grossWeight, tareWeight, lossWeight ?? 0, ...parts].every((v) => Number.isInteger(Number(v)));
+  const roundW = (v) => (wholeKg ? Math.round(v) : Math.round(v * 1000) / 1000);
+  const roundWon = (v) => Math.round(v);
+  // 전체 값을 입고량 비율대로 나누고, 끝수는 마지막 줄이 받는다.
+  const divide = (total, round) => {
+    if (total == null || total === '') return parts.map(() => undefined);
+    const t = Number(total);
+    const out = parts.map((w) => round((t * w) / net));
+    out[out.length - 1] = round(t - out.slice(0, -1).reduce((a, b) => a + b, 0));
+    return out;
+  };
+  const tares = divide(tareWeight, roundW);
+  const losses = divide(lossWeight, roundW);
+  const stocks = stockWeight != null && stockWeight !== '' ? divide(stockWeight, roundW) : parts;
+  const costs = divide(base.transportCost, roundWon);
+  const taxes = divide(base.transportTax, roundWon);
+
+  const splitGroupId = randomUUID();
+  const rows = await prisma.$transaction(async (tx) => {
+    const made = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const tare = tares[i];
+      const loss = losses[i];
+      // 총중량 = 입고량 + 공차 + 감량 — 줄마다 계산식이 맞고, 합계도 원래 총중량과 같다.
+      const gross = roundW(parts[i] + tare + (loss ?? 0));
+      const created = await tx.inbound.create({
+        data: {
+          ...base,
+          projectId: shares[i].projectId,
+          grossWeight: gross,
+          tareWeight: tare,
+          lossWeight: loss,
+          netWeight: parts[i],
+          stockWeight: stocks[i],
+          transportCost: costs[i],
+          transportTax: taxes[i],
+          splitGroupId,
+          createdById: req.appUser?.id ?? null,
+          inboundDate: toISO(inboundDate),
+        },
+      });
+      await postInboundLedger(
+        {
+          projectId: created.projectId,
+          itemCode: created.itemCode,
+          weight: stocks[i],
+          ledgerDate: created.inboundDate,
+          refType: 'inbound',
+          refId: created.id,
+        },
+        tx,
+      );
+      await syncTransport(tx, 'inboundId', created, {
+        date: created.inboundDate,
+        origin: created.loadingPoint ?? null,
+        destination: created.unloadingPoint ?? null,
+        weight: parts[i],
+        cost: created.transportCost,
+        tax: created.transportTax,
+      });
+      made.push(created);
+    }
+    return made;
+  });
+
+  await rememberCodes([['하차지', base.unloadingPoint]]);
+  await rememberDriver(base.driverName, base.driverPhone);
+  res.status(201).json({ splitGroupId, rows });
 });
 
 // 등록 후 정정. 중량·품목·프로젝트가 바뀌면 재고원장을 다시 계상한다.
