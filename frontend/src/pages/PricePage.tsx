@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Coins } from 'lucide-react';
 import { pageTitleCls } from '../components/ui/classes';
 import { LatestPriceTab } from '../components/price/LatestPriceTab';
@@ -23,7 +24,16 @@ const TABS = [
 type TabKey = (typeof TABS)[number]['key'];
 
 export function PricePage() {
-  const [tab, setTab] = useState<TabKey>('latest');
+  // 알림에서 넘어오면 주소의 ?tab= 으로 해당 탭을 바로 연다(리뷰 12/17 #11).
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<TabKey>(() => {
+    const t = params.get('tab');
+    return TABS.some((x) => x.key === t) ? (t as TabKey) : 'latest';
+  });
+  useEffect(() => {
+    const t = params.get('tab');
+    if (TABS.some((x) => x.key === t)) setTab(t as TabKey);
+  }, [params]);
   // 최신단가에서 한 줄을 누르면 그 품목을 들고 조회 탭으로 넘어간다.
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
 

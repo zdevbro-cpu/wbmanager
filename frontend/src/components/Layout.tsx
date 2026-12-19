@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { AREAS, areaOfPath, findArea, SCREEN_KEYS } from '../lib/areas';
 import { usePermissions } from '../hooks/usePermissions';
 import { readCachedTheme, type ThemeMode } from '../lib/theme';
+import { AlertBell } from './AlertBell';
 
 const THEME_OPTIONS: { mode: ThemeMode; icon: LucideIcon; label: string }[] = [
   { mode: 'dark', icon: Moon, label: '어둡게' },
@@ -166,6 +167,7 @@ export function Layout() {
               {new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}
             </div>
             <div className="h-4 w-px bg-border-top" />
+            <AlertBell />
             <ThemeToggle />
             <div className="text-[12.5px] text-text-sub">
               {appUser?.name ?? appUser?.email} {isAdmin && <span className="text-primary">(관리자)</span>}

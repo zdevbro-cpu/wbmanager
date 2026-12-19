@@ -33,6 +33,7 @@ import { DocumentPreview, type PreviewDoc } from '../components/DocumentPreview'
 import { StagedFileUpload } from '../components/StagedFileUpload';
 import { pageTitleCls, cardCls, cardPadCls, primaryBtnCls, outlineBtnCls, inputCls } from '../components/ui/classes';
 import { DateField } from '../components/ui/DateField';
+import { useAuth } from '../context/AuthContext';
 
 // 문서 분류 트리 — 대·중·소 3단. 설계 docs/dms-design.md 3.1·3.2를 따른다.
 export interface DocType {
@@ -114,6 +115,8 @@ const ACTION_LABEL: Record<string, string> = {
   doc_view: '열람',
   doc_download: '내려받기',
   doc_delete: '삭제',
+  doc_version_hide: '버전 삭제',
+  doc_version_restore: '버전 되살림',
 };
 
 // 실물(원본) 문서 상태 — 스캔본만 있는지, 원본을 받아 보관 중인지 구분한다(설계 3.3 원본 보관 의무).
@@ -249,11 +252,20 @@ export function DmsPage() {
   // 계근표가 쌓이면 전부 한 번에 볼 수 없다. 한 묶음씩 읽고 필요하면 더 읽는다.
   const PAGE = 200;
   // 별을 눌렀을 때 — 목록을 다시 읽지 않고 그 줄만 바꾼다. 긴 목록에서 자리가 튀지 않게.
+  // 나의 즐겨찾기 — 별표한 문서를 맨 위에 모아 바로 내려받게 한다(리뷰 12/17 #14). 검색 조건과는 따로 읽는다.
+  const [favDocs, setFavDocs] = useState<Doc[]>([]);
+  const loadFavs = useCallback(() => {
+    api
+      .get<Doc[]>('/api/dms/documents?onlyFavorite=true&limit=50')
+      .then(setFavDocs)
+      .catch(() => setFavDocs([]));
+  }, []);
   const toggleFavorite = async (d: Doc) => {
     const next = !d.favorite;
     setDocs((prev) => prev.map((x) => (x.id === d.id ? { ...x, favorite: next } : x)));
     try {
       await api.put(`/api/dms/documents/${d.id}/favorite`, { favorite: next });
+      loadFavs();
     } catch {
       setDocs((prev) => prev.map((x) => (x.id === d.id ? { ...x, favorite: !next } : x)));
       setError('즐겨찾기를 바꾸지 못했습니다.');
@@ -288,9 +300,14 @@ export function DmsPage() {
     loadDocs();
   }, [loadDocs]);
 
+  useEffect(() => {
+    loadFavs();
+  }, [loadFavs]);
+
   const refresh = () => {
     loadTree();
     loadDocs();
+    loadFavs();
   };
 
   const submitAdd = async () => {
@@ -488,6 +505,37 @@ export function DmsPage() {
           <RotateCcw size={15} /> 새로고침
         </button>
       </div>
+
+      {favDocs.length > 0 && (
+        <div className={`${cardCls} mb-4 px-4 py-2.5`}>
+          <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-bold text-text-strong">
+            <Star size={14} className="fill-current text-primary" /> 나의 즐겨찾기
+            <span className="font-normal text-text-faint">{favDocs.length}건</span>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {favDocs.map((d) => (
+              <span key={d.id} className="flex min-w-0 items-center gap-1 text-[12.5px]">
+                <button
+                  type="button"
+                  title="미리보기"
+                  onClick={() => setPreviewFor(previewOf(d))}
+                  className="max-w-[260px] truncate font-semibold text-text-strong hover:text-primary hover:underline"
+                >
+                  {d.title}
+                </button>
+                <button
+                  type="button"
+                  title="내려받기"
+                  onClick={() => downloadDoc(d)}
+                  className="shrink-0 rounded-[6px] p-1 text-text-sub hover:bg-hover hover:text-text-strong"
+                >
+                  <Download size={13} />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 검색 조건 — 가로로 늘여 스크롤하게 두지 않는다. 폭에 맞춰 칸이 줄고, 모자라면 다음 줄로 넘어간다. */}
       <div
@@ -818,9 +866,9 @@ export function DmsPage() {
                                 type="button"
                                 title="새 버전 올리기"
                                 onClick={() => setVersionFor(d)}
-                                className="rounded-[6px] p-1 text-text-sub hover:bg-hover hover:text-primary"
+                                className="flex items-center gap-1 rounded-[6px] p-1 text-[12px] font-semibold text-text-sub hover:bg-hover hover:text-primary"
                               >
-                                <History size={15} />
+                                <History size={15} /> 새 버전
                               </button>
                               <button
                                 type="button"
@@ -880,6 +928,7 @@ export function DmsPage() {
               refresh();
             }}
             onCancel={() => setDetailFor(null)}
+            onVersionsChanged={refresh}
           />
         </FormModal>
       )}
@@ -1113,13 +1162,29 @@ function DetailForm({
   projects,
   onDone,
   onCancel,
+  onVersionsChanged,
 }: {
   doc: Doc;
   tree: DocType[];
   projects: { id: string; roundName: string }[];
   onDone: () => void;
   onCancel: () => void;
+  onVersionsChanged?: () => void;
 }) {
+  const { appUser } = useAuth();
+  // 이전 버전 삭제는 목록에서만 숨긴다(리뷰 12/17 #13). 지금은 관리자만 — 서버도 같은 기준으로 막는다.
+  const canHideVersion = appUser?.role === 'admin';
+  const [versions, setVersions] = useState(doc.versions);
+  const hideVersion = async (v: Doc['versions'][number]) => {
+    if (!window.confirm(`v${v.versionNo} ${v.fileName ?? ''}을(를) 버전 목록에서 지웁니다.\n기록은 남아 관리자가 되살릴 수 있습니다.`)) return;
+    try {
+      await api.del(`/api/dms/documents/${doc.id}/versions/${v.id}`);
+      setVersions((prev) => prev.filter((x) => x.id !== v.id));
+      onVersionsChanged?.();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '버전을 지우지 못했습니다.');
+    }
+  };
   const [title, setTitle] = useState(doc.title);
   const [description, setDescription] = useState(doc.description ?? '');
   const [typeId, setTypeId] = useState(doc.typeId ?? '');
@@ -1320,7 +1385,7 @@ function DetailForm({
       <div>
         <p className="mb-1.5 text-[13px] font-semibold text-text-mid">버전 이력</p>
         <div className="max-h-[160px] overflow-y-auto rounded-[8px] border border-border">
-          {doc.versions.map((v) => (
+          {versions.map((v) => (
             <div
               key={v.id}
               className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12.5px] last:border-0"
@@ -1329,6 +1394,16 @@ function DetailForm({
               <span className="truncate text-text-sub">{v.fileName}</span>
               {v.changeNote && <span className="truncate text-text-faint">— {v.changeNote}</span>}
               <span className="ml-auto shrink-0 text-text-faint">{day(v.createdAt)}</span>
+              {canHideVersion && versions.length > 1 && (
+                <button
+                  type="button"
+                  title="이 버전 삭제"
+                  onClick={() => hideVersion(v)}
+                  className="shrink-0 rounded-[6px] p-1 text-text-sub hover:bg-hover hover:text-danger"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
             </div>
           ))}
         </div>

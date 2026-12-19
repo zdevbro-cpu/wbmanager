@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Boxes, Plus, Eye, Car, Wrench, RotateCcw, ScanLine, Trash2, FileArchive, Upload } from 'lucide-react';
 import { api } from '../api/client';
 import { BackToAlerts } from '../components/BackToAlerts';
@@ -62,6 +63,8 @@ const show = (v?: string | number | null) => (v == null || v === '' ? '-' : Stri
 // 정비 중인 자산은 현재위치 대신 「정비 중」으로 보인다(리뷰 12/17 #16). 적어 둔 위치는 괄호로 함께 둔다.
 const whereNow = (a: { status?: string | null; location?: string | null }) =>
   a.status === '정비중' ? (a.location ? `정비 중 (${a.location})` : '정비 중') : show(a.location);
+// 이전 위치 — 가장 최근 이동 기록의 출발 현장(리뷰 12/17 #16). 이동 기록이 없으면 비운다.
+const wherePrev = (a: { movements?: { fromSite?: string | null }[] }) => a.movements?.[0]?.fromSite || null;
 const date = (v?: string | null) => (v ? v.slice(0, 10) : '-');
 
 function daysLeft(due?: string | null) {
@@ -116,7 +119,13 @@ export function AssetManagementPage() {
   const [q, setQ] = useState('');
   const [openForm, setOpenForm] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  // 알림에서 넘어오면 주소의 ?asset= 으로 그 자산 상세를 바로 연다(리뷰 12/17 #11).
+  const [searchParams] = useSearchParams();
+  const [detailId, setDetailId] = useState<string | null>(searchParams.get('asset'));
+  useEffect(() => {
+    const id = searchParams.get('asset');
+    if (id) setDetailId(id);
+  }, [searchParams]);
 
   const { labels: categories } = useCommonCodes('자산 분류');
   // 위치는 손으로 적는 칸이라 고를 거리를 자산에서 모은다.
@@ -194,6 +203,7 @@ export function AssetManagementPage() {
               { header: '차량번호/제조번호', value: (a) => a.vehicle?.plateNo ?? a.serialNo, width: 16 },
               { header: '소속', value: (a) => a.ownerDept, width: 12 },
               { header: '관리자', value: (a) => a.manager?.name, width: 10 },
+              { header: '이전위치', value: (a) => wherePrev(a), width: 16 },
               { header: '현재위치', value: (a) => (a.status === '정비중' ? whereNow(a) : a.location), width: 16 },
               {
                 header: '사용 가능 장비',
@@ -302,6 +312,7 @@ export function AssetManagementPage() {
               <th className={thCls}>차량번호/제조번호</th>
               <th className={thCls}>소속</th>
               <th className={thCls}>관리자</th>
+              <th className={thCls}>이전위치</th>
               <th className={thCls}>현재위치</th>
               <th className={thCls}>사용 가능 장비</th>
               <th className={thCls}>상태</th>
@@ -338,6 +349,7 @@ export function AssetManagementPage() {
                   <td className={`${tdCls} whitespace-nowrap`}>{show(a.vehicle?.plateNo ?? a.serialNo)}</td>
                   <td className={`${tdCls} whitespace-nowrap`}>{show(a.ownerDept)}</td>
                   <td className={`${tdCls} whitespace-nowrap`}>{show(a.manager?.name)}</td>
+                  <td className={tdCls}>{show(wherePrev(a))}</td>
                   <td className={tdCls}>{whereNow(a)}</td>
                   <td className={tdCls}>
                     {(a.fitsOn ?? []).length === 0
@@ -372,7 +384,7 @@ export function AssetManagementPage() {
             })}
             {assets.length === 0 && (
               <tr>
-                <td colSpan={14} className="py-10 text-center text-[13px] text-text-faint">
+                <td colSpan={15} className="py-10 text-center text-[13px] text-text-faint">
                   등록된 자산이 없습니다.
                 </td>
               </tr>
@@ -1044,6 +1056,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
 
                 { label: '소속', value: show(asset.ownerDept) },
                 { label: '관리자', value: show(asset.manager?.name) },
+                { label: '이전위치', value: show(wherePrev(asset)) },
                 { label: '현재위치', value: whereNow(asset) },
                 { label: '취득일', value: date(asset.acquiredAt) },
                 { label: '취득가액', value: formatNumber(asset.acquireCost) },

@@ -32,6 +32,8 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
   const [history, setHistory] = useState<PriceHistoryRow[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [showAll, setShowAll] = useState(false);
+  // 이력 목록은 접어 두고 「상세 보기」로 펼친다(리뷰 12/17 #8). 위 요약·그래프로 먼저 본다.
+  const [showDetail, setShowDetail] = useState(false);
   const [period, setPeriod] = useState<(typeof PERIODS)[number]['key']>('1y');
   const [title, setTitle] = useState('');
   // 이력 한 줄 고치기 — 잘못 적은 단가·구분·비고를 그 자리에서 고치고 지운다.
@@ -282,7 +284,15 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
                     최근 3회 평균 {won(summary.stats.avg)} · 범위 {summary.stats.min?.toLocaleString()}~
                     {summary.stats.max?.toLocaleString()}원
                     {summary.lastRealDate && ` · 최근 실거래 ${summary.lastRealDate}`}
-                    {totalCount > 10 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDetail((v) => !v)}
+                      className="ml-2 font-bold text-accent underline"
+                      aria-expanded={showDetail}
+                    >
+                      {showDetail ? '상세 접기' : '상세 보기 ›'}
+                    </button>
+                    {showDetail && totalCount > 10 && (
                       <button
                         type="button"
                         onClick={() => setShowAll((v) => !v)}
@@ -295,6 +305,7 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
                 </div>
               </div>
 
+              {showDetail && (
               <div className={`${tableWrapCls} mt-3`}>
                 <table className="w-full border-collapse">
                   <thead>
@@ -399,6 +410,7 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
                   </tbody>
                 </table>
               </div>
+              )}
             </>
           )}
         </div>
