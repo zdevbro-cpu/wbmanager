@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Coins, Download, Megaphone, TriangleAlert } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { api } from '../../api/client';
 import { downloadFile } from '../../lib/download';
 import { useVendors } from '../../hooks/useMasters';
 import { SearchSelect } from '../SearchSelect';
 import { Badge, type BadgeTone } from '../ui/Badge';
-import { SummaryCard } from '../ui/SummaryCard';
 import { inputCls, tableWrapCls, tdCls, tdNumCls, thCls, thNumCls, trCls } from '../ui/classes';
-import type { LatestPriceRow, LatestPriceSummary } from '../../types';
+import type { LatestPriceRow } from '../../types';
 
 // PRC-01 최신단가 현황 — 업체×품목마다 가장 최근 단가 한 줄.
 // 최신은 적용일이 가장 늦은 값이고, 같은 날 실제·참고가 함께 있으면 실제를 쓴다(검토의견 ④).
@@ -18,7 +17,6 @@ const won = (n: number | null) => (n == null ? '-' : n.toLocaleString());
 export function LatestPriceTab({ onOpenItem }: { onOpenItem: (vendorItemId: string) => void }) {
   const { vendors } = useVendors();
   const [rows, setRows] = useState<LatestPriceRow[]>([]);
-  const [summary, setSummary] = useState<LatestPriceSummary | null>(null);
   const [seriesList, setSeriesList] = useState<{ series: string; count: number }[]>([]);
   const [series, setSeries] = useState('');
   const [vendorId, setVendorId] = useState('');
@@ -38,11 +36,8 @@ export function LatestPriceTab({ onOpenItem }: { onOpenItem: (vendorItemId: stri
     if (q.trim()) params.set('q', q.trim());
     setBusy(true);
     api
-      .get<{ rows: LatestPriceRow[]; summary: LatestPriceSummary }>(`/api/prices/latest?${params.toString()}`)
-      .then((r) => {
-        setRows(r.rows);
-        setSummary(r.summary);
-      })
+      .get<{ rows: LatestPriceRow[] }>(`/api/prices/latest?${params.toString()}`)
+      .then((r) => setRows(r.rows))
       .finally(() => setBusy(false));
   }, [series, vendorId, priceType, q]);
 
@@ -65,45 +60,7 @@ export function LatestPriceTab({ onOpenItem }: { onOpenItem: (vendorItemId: stri
 
   return (
     <div>
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          icon={Building2}
-          color="#3884ff"
-          label="등록 매각처"
-          value={`${summary?.vendorCount ?? 0}곳`}
-          sub={`업체×품목 ${summary?.itemCount ?? 0}건`}
-        />
-        <SummaryCard
-          icon={Coins}
-          color="#22c55e"
-          label="단가 기록"
-          value={`${summary?.priceCount ?? 0}건`}
-          sub={`실제 ${summary?.realCount ?? 0} · 참고 ${summary?.refCount ?? 0}`}
-        />
-        <SummaryCard
-          icon={Megaphone}
-          color="#a78bfa"
-          label="최근 공지"
-          value={
-            summary?.lastNotice
-              ? `${summary.lastNotice.noticeDate.slice(5)} ${summary.lastNotice.vendorName}`
-              : '없음'
-          }
-          sub={
-            summary?.lastNotice
-              ? `${summary.lastNotice.series ?? ''} ${summary.lastNotice.scope} ${summary.lastNotice.adjustAmount > 0 ? '+' : ''}${summary.lastNotice.adjustAmount}원`
-              : '공지를 등록하면 여기에 보입니다'
-          }
-        />
-        <SummaryCard
-          icon={TriangleAlert}
-          color="#f59e0b"
-          label="확인 권장"
-          value={`${(summary?.checkCount ?? 0) + (summary?.staleCount ?? 0)}건`}
-          sub={`45~90일 ${summary?.checkCount ?? 0} · 90일 초과 ${summary?.staleCount ?? 0}(기록 없음 ${summary?.noPriceCount ?? 0})`}
-        />
-      </div>
-
+      {/* 요약 카드 4장은 쓰지 않아 지웠다(리뷰회의 12/17 #10). 검색 조건과 표가 맨 위에 온다. */}
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <label className="w-[150px]">
           <span className="mb-1 block text-[12px] font-semibold text-text-sub">계열</span>

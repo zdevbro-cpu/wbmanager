@@ -462,9 +462,10 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
         {!isEdit && splitOn && (
           <div className="rounded-[10px] border border-border bg-input p-3">
             <div className="mb-2 flex items-center gap-2">
-              <p className="flex items-center gap-1.5 text-[12.5px] font-semibold text-primary">
+              <p className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-semibold text-primary">
                 <Split size={14} /> 프로젝트별 분배
               </p>
+              <div className="w-[150px]">
               <select
                 value={splitMode}
                 onChange={(e) => {
@@ -472,11 +473,12 @@ export function InboundFormPage({ embedded = false, onCreated, record = null, on
                   setSplitRows((rs) => rs.map((r) => ({ ...r, value: '' })));
                   setSplitFirst('');
                 }}
-                className={`${inputCls} w-auto`}
+                className={inputCls}
               >
                 <option value="pct">% (10% 단위)</option>
                 <option value="kg">kg</option>
               </select>
+              </div>
               <span className="ml-auto text-[12px] text-text-sub">입고량 {netWeight || '-'} kg</span>
             </div>
             <table className="w-full text-[12.5px]">

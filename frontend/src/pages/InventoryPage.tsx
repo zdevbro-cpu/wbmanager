@@ -247,6 +247,9 @@ export function InventoryPage() {
         </>
       )}
 
+      {/* 프로젝트별 진행 탭은 자기 검색 조건을 따로 갖고, 추정단가 · 품목 검색과는 관계가 없어 숨긴다. */}
+      {tab !== 'progress' && (
+      <>
       <PriceRegisterForm items={items} projects={projects} onRegistered={search} />
 
       <div className="mb-5 flex w-full items-center gap-2 rounded-[12px] border border-border bg-card px-4 py-2.5">
@@ -270,6 +273,8 @@ export function InventoryPage() {
           />
         </div>
       </div>
+      </>
+      )}
 
       {tab === 'stock' && valuation && (
         <>
