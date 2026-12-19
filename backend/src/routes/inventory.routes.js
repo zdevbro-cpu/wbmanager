@@ -86,4 +86,62 @@ router.get('/prices', async (req, res) => {
   res.json(rows);
 });
 
+// 프로젝트별 진행 — 들어온 양 대비 나간 양과 진행률(리뷰 12/17 #1).
+// 품목별 대조는 실제와 안 맞아(덩어리로 사서 해체, 여러 현장 것이 섞여 출고) 프로젝트 단위로만 본다.
+// 재고 원장에서 읽는다. 출고 분할은 원장에 프로젝트별로 나뉘어 들어가 있어 그대로 맞는다.
+// 폐기물은 재고와 따로 관리하므로 뺀다. 이동·조정·선별은 「기타」로 묶어 남은 양에만 더한다.
+// 마이너스 남은 양은 이 방식에서 정상 결과다 — 그대로 보여 준다.
+router.get('/project-progress', async (req, res) => {
+  const { from, to, status } = req.query;
+  const ledgerDate = {};
+  if (from) ledgerDate.gte = new Date(`${from}T00:00:00+09:00`);
+  if (to) ledgerDate.lt = new Date(new Date(`${to}T00:00:00+09:00`).getTime() + 86400000);
+  const rows = await prisma.inventoryLedger.groupBy({
+    by: ['projectId', 'refType', 'direction'],
+    where: {
+      ...(from || to ? { ledgerDate } : {}),
+      // 출처가 빈 줄까지 빠지지 않게 OR로 둔다(NOT IN은 빈 값도 함께 빼 버린다).
+      OR: [{ refType: null }, { refType: { notIn: ['waste_inbound', 'waste_outbound'] } }],
+      ...(status ? { project: { status } } : {}),
+    },
+    _sum: { weight: true },
+  });
+  const ids = [...new Set(rows.map((r) => r.projectId))];
+  const projects = await prisma.project.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, roundName: true, siteName: true, status: true, startDate: true, endDate: true },
+  });
+  const byId = new Map(
+    projects.map((p) => [p.id, { ...p, inbound: 0, outbound: 0, other: 0 }]),
+  );
+  for (const r of rows) {
+    const p = byId.get(r.projectId);
+    if (!p) continue;
+    const w = Number(r._sum.weight ?? 0);
+    const signed = r.direction === 'OUT' ? -w : w;
+    if (r.refType === 'inbound' && r.direction === 'IN') p.inbound += w;
+    else if (r.refType === 'outbound_sale' && r.direction === 'OUT') p.outbound += w;
+    else p.other += signed;
+  }
+  const list = [...byId.values()]
+    .map((p) => ({
+      projectId: p.id,
+      projectName: p.roundName,
+      siteName: p.siteName,
+      status: p.status,
+      startDate: p.startDate,
+      endDate: p.endDate,
+      inbound: p.inbound,
+      outbound: p.outbound,
+      other: p.other,
+      remaining: p.inbound - p.outbound + p.other,
+      rate: p.inbound > 0 ? (p.outbound / p.inbound) * 100 : null,
+    }))
+    .sort((a, b) => b.inbound - a.inbound);
+  const sum = (k) => list.reduce((a, r) => a + r[k], 0);
+  const totals = { inbound: sum('inbound'), outbound: sum('outbound'), other: sum('other'), remaining: sum('remaining') };
+  totals.rate = totals.inbound > 0 ? (totals.outbound / totals.inbound) * 100 : null;
+  res.json({ rows: list, totals });
+});
+
 export default router;
