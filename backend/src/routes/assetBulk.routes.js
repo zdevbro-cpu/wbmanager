@@ -43,7 +43,8 @@ const HEADERS = {
   제조사: 'manufacturer',
   차대번호: 'serialNo',
   제조번호: 'serialNo',
-  소유자: 'ownerDept',
+  소속: 'ownerDept',
+  소유자: 'ownerDept', // 예전 양식 머리글도 받는다
   현재위치: 'location',
   사용현장: 'location',
   위치: 'location',
@@ -69,7 +70,7 @@ const TITLES = [
   '차대번호',
   '차량번호',
   '연식',
-  '소유자',
+  '소속',
   '현재위치',
   '상태',
   '검사유효기간',

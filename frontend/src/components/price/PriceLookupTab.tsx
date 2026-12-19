@@ -75,6 +75,40 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
     [items],
   );
 
+  // 단가 품목이 있는 업체만, 계열을 고르면 그 계열 품목이 있는 업체만 보인다(고객 리뷰 회의 2026-12-17). 가나다순.
+  const vendorOptions = useMemo(
+    () =>
+      vendors
+        .filter((v) => items.some((i) => i.vendorId === v.id && (!series || i.series === series)))
+        .map((v) => ({ value: v.id, label: v.name }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'ko')),
+    [vendors, items, series],
+  );
+
+  // 계열을 바꿔 고른 업체가 목록에서 빠지면 업체도 놓는다.
+  useEffect(() => {
+    if (!vendorId || !vendors.length || !items.length) return;
+    if (vendorOptions.some((v) => v.value === vendorId)) return;
+    setVendorId('');
+  }, [vendorOptions, vendorId, vendors.length, items.length]);
+
+  // 처음 열 때 빈 화면이 아니게 — 고철 계열(없으면 첫 계열) · 가나다순 첫 업체 · 첫 품목을 골라 바로 보여 준다.
+  // 최신단가에서 품목을 들고 넘어온 때는 그 품목을 쓴다.
+  const [defaulted, setDefaulted] = useState(false);
+  useEffect(() => {
+    if (defaulted || initialItemId || !items.length || !vendors.length) return;
+    setDefaulted(true);
+    const s = seriesOptions.find((o) => o.value === '고철')?.value ?? seriesOptions[0]?.value ?? '';
+    const v = vendors
+      .filter((x) => items.some((i) => i.vendorId === x.id && (!s || i.series === s)))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'))[0];
+    const it = v ? items.find((i) => i.vendorId === v.id && (!s || i.series === s)) : undefined;
+    if (!it) return;
+    setSeries(s);
+    setVendorId(v.id);
+    setItemId(it.id);
+  }, [defaulted, initialItemId, items, vendors, seriesOptions]);
+
   const load = useCallback(() => {
     if (!itemId) return;
     api
@@ -146,10 +180,8 @@ export function PriceLookupTab({ initialItemId }: { initialItemId: string | null
             <label>
               <span className="mb-1 block text-[12px] font-semibold text-text-sub">업체</span>
               <SearchSelect
-                options={vendors
-                  .map((v) => ({ value: v.id, label: v.name }))
-                  // 가나다순 — 업체가 많아도 이름으로 찾기 쉽게(고객 의견 2026-12-15).
-                  .sort((a, b) => a.label.localeCompare(b.label, 'ko'))}
+                // 가나다순 — 업체가 많아도 이름으로 찾기 쉽게(고객 의견 2026-12-15). 계열로 걸러 둔 목록.
+                options={vendorOptions}
                 value={vendorId}
                 onChange={setVendorId}
                 ariaLabel="업체"

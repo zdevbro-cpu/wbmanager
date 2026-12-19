@@ -62,9 +62,10 @@ export const AREAS: Area[] = [
       {
         label: '입출고',
         items: [
+          // 입고 → 출고 → 폐기물 수집·운반 → 폐기물 반출 (고객 리뷰 회의 2026-12-17)
           { to: '/inbound', label: '입고 현황', icon: Truck },
-          { to: '/waste-inbound', label: '폐기물 수집·운반 현황', icon: Recycle },
           { to: '/outbound', label: '출고 현황', icon: PackageMinus },
+          { to: '/waste-inbound', label: '폐기물 수집·운반 현황', icon: Recycle },
           { to: '/waste-outbound', label: '폐기물 반출 현황', icon: Trash2 },
         ],
       },

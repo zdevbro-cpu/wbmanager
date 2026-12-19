@@ -296,7 +296,7 @@ export function WasteInboundFormPage({ embedded = false, onCreated, record = nul
           <div className="col-span-2">
             <MasterSelect
               label="제품명(품목)"
-              options={items.map((i) => ({ value: i.itemCode, label: `${i.itemName} (${i.itemCode})`, isTemporary: i.isTemporary }))}
+              options={items.map((i) => ({ value: i.itemCode, label: i.itemName, isTemporary: i.isTemporary }))}
               value={itemCode}
               onChange={setItemCode}
               onQuickCreate={quickCreateItem}

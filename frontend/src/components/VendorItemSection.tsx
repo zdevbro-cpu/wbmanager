@@ -87,7 +87,7 @@ export function VendorItemSection() {
   };
 
   const vendorOptions = vendors.map((v) => ({ value: v.id, label: v.name }));
-  const masterOptions = masters.map((m) => ({ value: m.itemCode, label: `${m.itemCode} ${m.itemName}` }));
+  const masterOptions = masters.map((m) => ({ value: m.itemCode, label: m.itemName }));
   const current = vendorRows.find((v) => v.vendorId === vendorId);
 
   return (

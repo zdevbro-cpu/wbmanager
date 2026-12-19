@@ -334,7 +334,10 @@ export function WasteOutboundFormPage({ embedded = false, onCreated, record = nu
           <div className="col-span-2">
             <MasterSelect
               label="처리자(거래처·폐기물업체)"
-              options={vendors.map((v) => ({ value: v.id, label: v.name, isTemporary: v.isTemporary }))}
+              // 정비업체는 반출 처리자가 아니므로 뺀다(고객 리뷰 회의 2026-12-17). 이미 고른 거래처는 그대로 보인다.
+              options={vendors
+                .filter((v) => v.vendorType !== '정비업체' || v.id === buyerId)
+                .map((v) => ({ value: v.id, label: v.name, isTemporary: v.isTemporary }))}
               value={buyerId}
               onChange={setBuyerId}
               onQuickCreate={quickCreateVendor}
@@ -344,7 +347,7 @@ export function WasteOutboundFormPage({ embedded = false, onCreated, record = nu
           <div className="col-span-4">
             <MasterSelect
               label="제품명(품목)"
-              options={items.map((i) => ({ value: i.itemCode, label: `${i.itemName} (${i.itemCode})`, isTemporary: i.isTemporary }))}
+              options={items.map((i) => ({ value: i.itemCode, label: i.itemName, isTemporary: i.isTemporary }))}
               value={itemCode}
               onChange={setItemCode}
               onQuickCreate={quickCreateItem}

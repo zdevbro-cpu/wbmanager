@@ -315,7 +315,11 @@ export function OutboundFormPage({ embedded = false, onCreated, record = null, o
           <div className="col-span-2">
             <MasterSelect
               label="거래처(매각처)"
-              options={vendors.map((v) => ({ value: v.id, label: v.name, isTemporary: v.isTemporary }))}
+              // 출고는 매각처·자회사만 보인다 — 정비업체 등이 섞여 목록이 길어지지 않게(고객 리뷰 회의 2026-12-17).
+              // 구분 없이 바로 등록한 거래처와 이미 고른 거래처는 그대로 보인다.
+              options={vendors
+                .filter((v) => !v.vendorType || ['매각처', '자회사'].includes(v.vendorType) || v.id === buyerId)
+                .map((v) => ({ value: v.id, label: v.name, isTemporary: v.isTemporary }))}
               value={buyerId}
               onChange={setBuyerId}
               onQuickCreate={quickCreateVendor}
@@ -325,7 +329,7 @@ export function OutboundFormPage({ embedded = false, onCreated, record = null, o
           <div className="col-span-2">
             <MasterSelect
               label="제품명(품목)"
-              options={items.map((i) => ({ value: i.itemCode, label: `${i.itemName} (${i.itemCode})`, isTemporary: i.isTemporary }))}
+              options={items.map((i) => ({ value: i.itemCode, label: i.itemName, isTemporary: i.isTemporary }))}
               value={itemCode}
               onChange={setItemCode}
               onQuickCreate={quickCreateItem}

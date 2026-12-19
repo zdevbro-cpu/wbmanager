@@ -189,7 +189,7 @@ export function AssetManagementPage() {
               { header: '자산명', value: (a) => a.name, width: 20 },
               { header: '모델/규격', value: (a) => a.modelName ?? a.equipment?.spec, width: 16 },
               { header: '차량번호/제조번호', value: (a) => a.vehicle?.plateNo ?? a.serialNo, width: 16 },
-              { header: '소유자', value: (a) => a.ownerDept, width: 12 },
+              { header: '소속', value: (a) => a.ownerDept, width: 12 },
               { header: '관리자', value: (a) => a.manager?.name, width: 10 },
               { header: '현재위치', value: (a) => a.location, width: 16 },
               {
@@ -297,7 +297,7 @@ export function AssetManagementPage() {
               <th className={thCls}>자산명</th>
               <th className={thCls}>모델/규격</th>
               <th className={thCls}>차량번호/제조번호</th>
-              <th className={thCls}>소유자</th>
+              <th className={thCls}>소속</th>
               <th className={thCls}>관리자</th>
               <th className={thCls}>현재위치</th>
               <th className={thCls}>사용 가능 장비</th>
@@ -622,7 +622,7 @@ function AssetForm({ categories, onCreated }: { categories: string[]; onCreated:
           <input value={form.serialNo} onChange={(e) => set({ serialNo: e.target.value })} className={inputCls} />
         </div>
         <div>
-          <label className={labelCls}>소유자</label>
+          <label className={labelCls}>소속</label>
           <input list="asset-depts" value={form.ownerDept} onChange={(e) => set({ ownerDept: e.target.value })} className={inputCls} />
           <datalist id="asset-depts">
             {departments.map((d) => (
@@ -1039,7 +1039,7 @@ function AssetDetail({ assetId, onClose, onChanged }: { assetId: string; onClose
                 { label: '제조사', value: show(asset.manufacturer) },
                 { label: '제조/차대번호', value: show(asset.serialNo) },
 
-                { label: '소유자', value: show(asset.ownerDept) },
+                { label: '소속', value: show(asset.ownerDept) },
                 { label: '관리자', value: show(asset.manager?.name) },
                 { label: '현재위치', value: show(asset.location) },
                 { label: '취득일', value: date(asset.acquiredAt) },
