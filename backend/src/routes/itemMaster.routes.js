@@ -288,7 +288,10 @@ router.delete('/:itemCode', async (req, res) => {
     res.status(204).end();
   } catch (err) {
     if (err.code === 'P2003') {
-      return res.status(409).json({ error: '입출고·재고에서 사용 중인 품목은 삭제할 수 없습니다.' });
+      return res.status(409).json({
+        error: '입출고·재고에서 사용 중인 품목은 삭제할 수 없습니다. 기존 데이터를 다른 품목으로 옮긴 뒤 지우세요.',
+        usage: await itemUsage(req.params.itemCode),
+      });
     }
     if (err.code === 'P2025') return res.status(404).json({ error: 'not found' });
     throw err;
@@ -313,6 +316,74 @@ router.patch('/:itemCode/promote', async (req, res) => {
     data: { isTemporary: false, ...req.body },
   });
   res.json(item);
+});
+
+// ── 품목 정리 — 이름 변경·삭제·승격 때 기존 데이터를 어디로 옮길지 묻고 옮긴다(리뷰 12/17 #6) ──
+// 품목코드를 쓰는 표 전부. 새 표가 품목코드를 갖게 되면 여기에 더해야 옮길 때 빠지지 않는다.
+const ITEM_REFS = [
+  ['inbound', '입고'],
+  ['wasteInbound', '폐기물 입고'],
+  ['outboundSale', '출고'],
+  ['outboundSplit', '출고 분할'],
+  ['wasteOutbound', '폐기물 반출'],
+  ['sorting', '선별'],
+  ['inventoryLedger', '재고 원장'],
+  ['inventoryMove', '재고 이동'],
+  ['inventoryAdjust', '재고 조정'],
+  ['transport', '운반'],
+  ['itemPriceHistory', '품목 단가 이력'],
+  ['vendorItem', '업체 품목 연결'],
+];
+// 데이터를 옮기는 일은 되돌리기 어렵다. 기준은 이 함수 한 곳에서만 정한다.
+// 어느 품목을 어디로 옮길지 고객 답을 받기 전이라 지금은 꺼 둔다(2026-12-19 결정).
+// 답이 오면 MOVE_ENABLED를 true로 바꾼다 — 그때도 관리자만 한다.
+const MOVE_ENABLED = false;
+const canMoveItemData = (req) => MOVE_ENABLED && req.appUser?.role === 'admin';
+
+async function itemUsage(itemCode) {
+  const counts = await Promise.all(ITEM_REFS.map(([m]) => prisma[m].count({ where: { itemCode } })));
+  const byTable = ITEM_REFS.map(([m, label], i) => ({ table: m, label, count: counts[i] })).filter((r) => r.count > 0);
+  return { itemCode, total: byTable.reduce((a, r) => a + r.count, 0), byTable };
+}
+
+// 이 품목을 쓰는 기록이 표마다 몇 건인지 — 이름 변경·삭제 전에 먼저 보여 준다.
+router.get('/:itemCode/usage', async (req, res) => {
+  const item = await prisma.itemMaster.findUnique({ where: { itemCode: req.params.itemCode } });
+  if (!item) return res.status(404).json({ error: '품목을 찾을 수 없습니다.' });
+  res.json(await itemUsage(item.itemCode));
+});
+
+// 이 품목의 기록을 다른 품목으로 모두 옮기고 이 품목은 지운다. 한 번에 처리해 중간에 실패하면 전부 되돌린다.
+router.post('/:itemCode/move-to', async (req, res) => {
+  if (!MOVE_ENABLED) return res.status(403).json({ error: '기존 데이터 옮기기는 고객 확인 후 열릴 예정입니다.' });
+  if (!canMoveItemData(req)) return res.status(403).json({ error: '품목 데이터 옮기기는 관리자만 할 수 있습니다.' });
+  const from = req.params.itemCode;
+  const to = req.body?.targetCode;
+  if (!to) return res.status(400).json({ error: '옮길 품목을 고르세요.' });
+  if (to === from) return res.status(400).json({ error: '같은 품목으로는 옮길 수 없습니다.' });
+  const [src, dst] = await Promise.all([
+    prisma.itemMaster.findUnique({ where: { itemCode: from } }),
+    prisma.itemMaster.findUnique({ where: { itemCode: to } }),
+  ]);
+  if (!src) return res.status(404).json({ error: '옮길 품목을 찾을 수 없습니다.' });
+  if (!dst) return res.status(404).json({ error: '받을 품목을 찾을 수 없습니다.' });
+
+  const moved = await prisma.$transaction(async (tx) => {
+    const out = [];
+    for (const [m, label] of ITEM_REFS) {
+      const { count } = await tx[m].updateMany({ where: { itemCode: from }, data: { itemCode: to } });
+      if (count) out.push({ table: m, label, count });
+    }
+    await tx.itemMaster.delete({ where: { itemCode: from } });
+    return out;
+  });
+  res.json({
+    ok: true,
+    from: { itemCode: src.itemCode, itemName: src.itemName },
+    to: { itemCode: dst.itemCode, itemName: dst.itemName },
+    total: moved.reduce((a, r) => a + r.count, 0),
+    moved,
+  });
 });
 
 export default router;

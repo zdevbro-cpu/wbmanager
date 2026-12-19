@@ -11,6 +11,7 @@ import { useVendors, useItemMasters } from '../hooks/useMasters';
 import { Badge } from '../components/ui/Badge';
 import { FormModal } from '../components/FormModal';
 import { FilterField } from '../components/FilterField';
+import { useAuth } from '../context/AuthContext';
 import {
   pageTitleCls,
   sectionTitleCls,
@@ -727,15 +728,34 @@ function ItemSection({ items, reload }: { items: ItemMaster[]; reload: () => voi
     });
   }, [items, q, category, usageType]);
 
-  const promote = async (code: string) => {
-    await api.patch(`/api/item-masters/${code}/promote`, {});
+  // 기존 데이터를 다른 품목으로 옮기는 창(리뷰 12/17 #6). 삭제·승격 때 쓰는 기록이 있으면 연다.
+  const [moveFor, setMoveFor] = useState<{ item: ItemMaster; mode: 'delete' | 'promote'; usage: ItemUsage } | null>(null);
+  const sameNameOfficial = (i: ItemMaster) =>
+    items.find(
+      (x) => x.itemCode !== i.itemCode && !x.isTemporary && x.itemName.trim().toLowerCase() === i.itemName.trim().toLowerCase(),
+    );
+
+  const promote = async (i: ItemMaster) => {
+    setError('');
+    // 같은 이름의 정식 품목이 이미 있으면, 승격해서 둘로 갈라지기 전에 합칠지 먼저 묻는다.
+    if (sameNameOfficial(i)) {
+      const usage = await api.get<ItemUsage>(`/api/item-masters/${i.itemCode}/usage`);
+      setMoveFor({ item: i, mode: 'promote', usage });
+      return;
+    }
+    await api.patch(`/api/item-masters/${i.itemCode}/promote`, {});
     reload();
   };
 
   const remove = async (i: ItemMaster) => {
-    if (!window.confirm(`품목 '${i.itemName}'을(를) 삭제할까요?`)) return;
     setError('');
     try {
+      const usage = await api.get<ItemUsage>(`/api/item-masters/${i.itemCode}/usage`);
+      if (usage.total > 0) {
+        setMoveFor({ item: i, mode: 'delete', usage });
+        return;
+      }
+      if (!window.confirm(`품목 '${i.itemName}'을(를) 삭제할까요?`)) return;
       await api.del(`/api/item-masters/${i.itemCode}`);
       reload();
     } catch (err) {
@@ -879,7 +899,7 @@ function ItemSection({ items, reload }: { items: ItemMaster[]; reload: () => voi
                     {i.isTemporary && (
                       <button
                         type="button"
-                        onClick={() => promote(i.itemCode)}
+                        onClick={() => promote(i)}
                         className="text-[12px] font-semibold text-primary hover:underline"
                       >
                         정식 승격
@@ -910,6 +930,27 @@ function ItemSection({ items, reload }: { items: ItemMaster[]; reload: () => voi
               reload();
             }}
             onCancel={() => setOpen(false)}
+          />
+        </FormModal>
+      )}
+
+      {moveFor && (
+        <FormModal
+          title={moveFor.mode === 'delete' ? `품목 삭제 — ${moveFor.item.itemName}` : `정식 승격 — ${moveFor.item.itemName}`}
+          icon={Package}
+          onClose={() => setMoveFor(null)}
+        >
+          <ItemMoveForm
+            item={moveFor.item}
+            mode={moveFor.mode}
+            usage={moveFor.usage}
+            items={items}
+            suggested={sameNameOfficial(moveFor.item)?.itemCode ?? ''}
+            onDone={() => {
+              setMoveFor(null);
+              reload();
+            }}
+            onCancel={() => setMoveFor(null)}
           />
         </FormModal>
       )}
@@ -987,6 +1028,19 @@ function ItemForm({
   const [memo, setMemo] = useState(item?.memo ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  // 쓰고 있는 품목의 이름을 바꾸면 지난 기록도 새 이름으로 보인다(「중량장척 → AL」 때 섞인 원인).
+  // 그래서 바꾸기 전에 ① 함께 바꿀지 ② 새 품목으로 따로 만들지 고르게 한다(리뷰 12/17 #6).
+  const [usage, setUsage] = useState<ItemUsage | null>(null);
+  const [renameMode, setRenameMode] = useState<'' | 'rename' | 'split'>('');
+  useEffect(() => {
+    if (!item) return;
+    api
+      .get<ItemUsage>(`/api/item-masters/${item.itemCode}/usage`)
+      .then(setUsage)
+      .catch(() => setUsage(null));
+  }, [item]);
+  const renaming = !!item && itemName.trim() !== item.itemName.trim() && (usage?.total ?? 0) > 0;
+  const splitGroup = item ? item.itemCode.split('-')[0] : '';
 
   // 분류별 다음 코드를 서버에서 받아 미리 보여준다.
   useEffect(() => {
@@ -1011,12 +1065,24 @@ function ItemForm({
         return;
       }
     }
+    if (renaming && !renameMode) {
+      setError('지난 기록을 어떻게 할지 골라 주세요.');
+      return;
+    }
+    if (renaming && renameMode === 'split' && !['FE', 'NF', 'CU', 'WS'].includes(splitGroup)) {
+      setError('분류가 정해지지 않은 코드(임시 코드 등)라 ②로 만들 수 없습니다. 품목 신규등록에서 분류를 골라 만들어 주세요.');
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
-      const saved = item
-        ? await api.patch<ItemMaster>(`/api/item-masters/${item.itemCode}`, { itemName, baseUnit, memo })
-        : await api.post<ItemMaster>('/api/item-masters', { codeGroup, itemName, baseUnit, memo });
+      // ② 새 품목으로 따로 만들기 — 지금 품목과 지난 기록은 그대로 두고, 같은 분류로 새 코드를 받는다.
+      const saved =
+        item && renaming && renameMode === 'split'
+          ? await api.post<ItemMaster>('/api/item-masters', { codeGroup: splitGroup, itemName, baseUnit, memo })
+          : item
+            ? await api.patch<ItemMaster>(`/api/item-masters/${item.itemCode}`, { itemName, baseUnit, memo })
+            : await api.post<ItemMaster>('/api/item-masters', { codeGroup, itemName, baseUnit, memo });
       onDone(saved);
     } catch (err) {
       setError(err instanceof Error ? err.message : '저장 실패');
@@ -1072,6 +1138,27 @@ function ItemForm({
           <label className={labelCls}>비고</label>
           <input value={memo} onChange={(e) => setMemo(e.target.value)} className={inputCls} />
         </div>
+
+        {renaming && usage && (
+          <div className="col-span-2 rounded-[8px] border border-border px-3 py-2.5 text-[12.5px]">
+            <p className="mb-1.5 font-semibold text-text-strong">
+              이 품목을 쓰는 지난 기록이 {usage.total.toLocaleString()}건 있습니다. 어떻게 할까요?
+            </p>
+            <p className="mb-2 text-text-faint">{usage.byTable.map((r) => `${r.label} ${r.count}건`).join(' · ')}</p>
+            <label className="mb-1 flex items-start gap-2">
+              <input type="radio" name="renameMode" checked={renameMode === 'rename'} onChange={() => setRenameMode('rename')} />
+              <span>
+                ① 이름만 바꾸기 — 지난 기록도 「{itemName.trim()}」(으)로 보입니다. 같은 물건인데 이름을 고치는 경우.
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="renameMode" checked={renameMode === 'split'} onChange={() => setRenameMode('split')} />
+              <span>
+                ② 새 품목으로 따로 만들기 — 지난 기록은 「{item?.itemName}」 그대로 두고, 앞으로 쓸 새 코드를 만듭니다.
+              </span>
+            </label>
+          </div>
+        )}
       </div>
 
       {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
@@ -1085,5 +1172,124 @@ function ItemForm({
         </button>
       </div>
     </form>
+  );
+}
+
+interface ItemUsage {
+  itemCode: string;
+  total: number;
+  byTable: { table: string; label: string; count: number }[];
+}
+
+// 기존 데이터를 어디로 옮길까요 — 고른 품목으로 모든 기록을 한 번에 옮기고 이 품목은 지운다(리뷰 12/17 #6).
+// 옮기기는 관리자만 한다. 서버도 같은 기준으로 막는다.
+function ItemMoveForm({
+  item,
+  mode,
+  usage,
+  items,
+  suggested,
+  onDone,
+  onCancel,
+}: {
+  item: ItemMaster;
+  mode: 'delete' | 'promote';
+  usage: ItemUsage;
+  items: ItemMaster[];
+  suggested: string;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const { appUser } = useAuth();
+  // 옮기기 실행은 고객 답을 받기 전이라 꺼 둔다(2026-12-19). 서버도 같은 기준으로 막는다. 열 때는 둘 다 true로.
+  const MOVE_ENABLED = false;
+  const isAdmin = appUser?.role === 'admin';
+  const canMove = MOVE_ENABLED && isAdmin;
+  const [target, setTarget] = useState(suggested);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const others = items
+    .filter((x) => x.itemCode !== item.itemCode)
+    .sort((a, b) => Number(a.isTemporary) - Number(b.isTemporary) || a.itemName.localeCompare(b.itemName, 'ko'));
+  const targetItem = others.find((x) => x.itemCode === target);
+
+  const move = async () => {
+    if (!targetItem) {
+      setError('옮길 품목을 고르세요.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `「${item.itemName}」의 기록 ${usage.total.toLocaleString()}건을 「${targetItem.itemName}」(으)로 옮기고, 「${item.itemName}」은(는) 지웁니다.\n옮긴 뒤에는 되돌리기 어렵습니다. 진행할까요?`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(`/api/item-masters/${item.itemCode}/move-to`, { targetCode: targetItem.itemCode });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '옮기지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const promoteOnly = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.patch(`/api/item-masters/${item.itemCode}/promote`, {});
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '승격하지 못했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="text-[13px]">
+      <p className="mb-1.5 font-semibold text-text-strong">
+        {mode === 'delete'
+          ? `이 품목을 쓰는 기록이 ${usage.total.toLocaleString()}건 있어 바로 지울 수 없습니다. 기존 데이터를 어디로 옮길까요?`
+          : `같은 이름의 정식 품목이 이미 있습니다. 그대로 승격하면 같은 물건이 두 코드로 갈라집니다. 정식 품목으로 합칠까요?`}
+      </p>
+      <p className="mb-3 text-[12.5px] text-text-faint">
+        {usage.total > 0 ? usage.byTable.map((r) => `${r.label} ${r.count}건`).join(' · ') : '이 품목을 쓰는 기록은 없습니다.'}
+      </p>
+
+      <label className={labelCls}>옮길 품목</label>
+      <select value={target} onChange={(e) => setTarget(e.target.value)} className={inputCls} disabled={!canMove}>
+        <option value="">선택</option>
+        {others.map((x) => (
+          <option key={x.itemCode} value={x.itemCode}>
+            {x.itemName}
+            {x.isTemporary ? ' (임시)' : ''}
+          </option>
+        ))}
+      </select>
+      {!MOVE_ENABLED && (
+        <p className="mt-2 text-[12.5px] text-warning">기존 데이터 옮기기는 고객 확인 후 열릴 예정입니다. 지금은 건수만 확인할 수 있습니다.</p>
+      )}
+      {MOVE_ENABLED && !isAdmin && <p className="mt-2 text-[12.5px] text-warning">기존 데이터 옮기기는 관리자만 할 수 있습니다.</p>}
+
+      {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
+
+      <div className="mt-4 flex justify-end gap-2 border-t border-border pt-3">
+        <button type="button" onClick={onCancel} className={outlineBtnCls}>
+          취소
+        </button>
+        {mode === 'promote' && (
+          <button type="button" onClick={promoteOnly} disabled={busy} className={outlineBtnCls}>
+            합치지 않고 그대로 승격
+          </button>
+        )}
+        <button type="button" onClick={move} disabled={busy || !canMove || !target} className={primaryBtnCls}>
+          {busy ? '옮기는 중...' : mode === 'delete' ? '옮기고 지우기' : '정식 품목으로 합치기'}
+        </button>
+      </div>
+    </div>
   );
 }
