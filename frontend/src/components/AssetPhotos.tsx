@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Trash2, ImageOff } from 'lucide-react';
 import { API_BASE_URL, api } from '../api/client';
 import { auth } from '../lib/firebase';
@@ -57,22 +58,56 @@ function useThumb(id: string, hold: HTMLElement | null) {
   return { url, failed };
 }
 
-/** 목록 줄에 넣는 작은 사진 한 장. 누르면 크게 연다. */
+// 마우스를 올려 미리 보는 창의 크기. 화면 끝에서는 반대쪽으로 연다.
+const PEEK_W = 320;
+const PEEK_GAP = 8;
+// 마우스로 쓰는 화면에서만 미리보기를 띄운다. 휴대폰 · 태블릿은 지금처럼 눌러서 연다.
+const canHover = () => typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+/** 목록 줄에 넣는 작은 사진 한 장. 누르면 크게 연다. hoverPreview 를 켜면 PC에서 마우스를 올렸을 때 크게 미리 보여 준다. */
 export function AssetPhotoThumb({
   photo,
   photos,
   alt,
   className = 'h-9 w-12',
+  hoverPreview = false,
 }: {
   photo: Attachment;
   photos?: Attachment[];
   alt?: string;
   className?: string;
+  hoverPreview?: boolean;
 }) {
   const [hold, setHold] = useState<HTMLElement | null>(null);
   const { url, failed } = useThumb(photo.id, hold);
   const [open, setOpen] = useState(false);
   const list = photos?.length ? photos : [photo];
+  const [peek, setPeek] = useState<{ left: number; top: number } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  // 스쳐 지나갈 때 깜빡이지 않게 잠깐 머문 뒤에 띄운다.
+  const showPeek = () => {
+    if (!hoverPreview || !hold || !canHover()) return;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const r = hold.getBoundingClientRect();
+      const left = r.right + PEEK_GAP + PEEK_W <= window.innerWidth ? r.right + PEEK_GAP : Math.max(PEEK_GAP, r.left - PEEK_GAP - PEEK_W);
+      const top = Math.max(PEEK_GAP, Math.min(r.top, window.innerHeight - PEEK_W - PEEK_GAP));
+      setPeek({ left, top });
+    }, 200);
+  };
+  const hidePeek = () => {
+    window.clearTimeout(timer.current);
+    setPeek(null);
+  };
+
+  // 띄운 채로 화면을 굴리면 사진과 어긋나므로 닫는다.
+  useEffect(() => {
+    if (!peek) return;
+    window.addEventListener('scroll', hidePeek, true);
+    return () => window.removeEventListener('scroll', hidePeek, true);
+  }, [peek]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   return (
     <>
@@ -80,7 +115,12 @@ export function AssetPhotoThumb({
         type="button"
         ref={setHold}
         title={photo.fileName ?? '사진'}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          hidePeek();
+          setOpen(true);
+        }}
+        onMouseEnter={showPeek}
+        onMouseLeave={hidePeek}
         className={`${className} overflow-hidden rounded-[6px] border border-border bg-input`}
       >
         {url ? (
@@ -91,6 +131,22 @@ export function AssetPhotoThumb({
           </span>
         )}
       </button>
+      {peek &&
+        url &&
+        createPortal(
+          <div
+            className="pointer-events-none fixed z-[60] overflow-hidden rounded-[8px] border border-border bg-input shadow-lg"
+            style={{ left: peek.left, top: peek.top, width: PEEK_W }}
+          >
+            <img src={url} alt={alt ?? photo.fileName ?? '사진'} className="block max-h-[320px] w-full object-contain" />
+            {list.length > 1 && (
+              <span className="absolute right-1.5 top-1.5 rounded-[4px] bg-black/60 px-1.5 py-0.5 text-[11px] text-white">
+                {Math.max(list.findIndex((p) => p.id === photo.id), 0) + 1}/{list.length}
+              </span>
+            )}
+          </div>,
+          document.body,
+        )}
       {open && (
         <DocumentPreview
           items={list.map(toPreview)}

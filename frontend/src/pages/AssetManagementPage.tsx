@@ -331,7 +331,7 @@ export function AssetManagementPage() {
                     {(() => {
                       const shots = (a.attachments ?? []).filter(isPhoto);
                       return shots.length ? (
-                        <AssetPhotoThumb photo={shots[0]} photos={shots} alt={a.name} />
+                        <AssetPhotoThumb photo={shots[0]} photos={shots} alt={a.name} hoverPreview />
                       ) : (
                         <span className="text-text-faint">-</span>
                       );
